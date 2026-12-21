@@ -1,0 +1,36 @@
+package local.teamsnote;
+import android.content.*;
+import android.database.Cursor;
+import android.net.Uri;
+import android.os.*;
+import java.io.*;
+
+/** Handshake only. No files or user data are exposed by this provider. */
+public class Link extends ContentProvider {
+    static final String AUTH="local.teamsnote.capture";
+    static volatile IBinder recorder;
+    static final Binder life=new Binder();
+    public boolean onCreate(){return true;}
+    public Bundle call(String method,String arg,Bundle extras){
+        if(Binder.getCallingUid()!=2000||!"attach".equals(method)||extras==null)throw new SecurityException();
+        IBinder b=extras.getBinder("engine");
+        if(b==null)throw new SecurityException();
+        recorder=b;
+        Bundle result=new Bundle();result.putBinder("life",life);return result;
+    }
+    public String getType(Uri u){return null;}
+    public Cursor query(Uri u,String[] a,String s,String[] args,String sort){return null;}
+    public Uri insert(Uri u,ContentValues v){throw new UnsupportedOperationException();}
+    public int delete(Uri u,String s,String[] args){throw new UnsupportedOperationException();}
+    public int update(Uri u,ContentValues v,String s,String[] a){throw new UnsupportedOperationException();}
+    static ParcelFileDescriptor connect()throws Exception{
+        IBinder remote=recorder;
+        if(remote==null||!remote.isBinderAlive())throw new IOException("Recorder not started");
+        Parcel req=Parcel.obtain(),res=Parcel.obtain();
+        try{
+            req.writeInterfaceToken(AUTH);
+            if(!remote.transact(IBinder.FIRST_CALL_TRANSACTION,req,res,0))throw new IOException("Recorder unavailable");
+            res.readException();return ParcelFileDescriptor.CREATOR.createFromParcel(res);
+        }finally{req.recycle();res.recycle();}
+    }
+}

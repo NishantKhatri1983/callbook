@@ -1,0 +1,408 @@
+package local.teamsnote;
+import android.app.*;
+import android.content.*;
+import android.content.pm.*;
+import android.graphics.*;
+import android.graphics.drawable.*;
+import android.media.*;
+import android.os.*;
+import android.provider.Settings;
+import android.view.*;
+import android.widget.*;
+import android.text.InputType;
+import android.net.Uri;
+import java.io.*;
+import java.util.*;
+import java.text.SimpleDateFormat;
+import org.json.*;
+
+public class Home extends Activity {
+    static final int BG=0xff10151d,CARD=0xff1c2330,LIGHT=0xff283344,WHITE=0xfff3f6ff,
+        DIM=0xffadb9ce,MINT=0xff71e5c0,RED=0xffff8f91,BLUE=0xffb4baff;
+    LinearLayout page,box;
+    ScrollView scroll;
+    SharedPreferences p;
+    Handler handler=new Handler(Looper.getMainLooper());
+    int screen,filter,tab,revision;
+    File selected,export;
+    MediaPlayer mp;
+    TextView elapsed,play,status,detail;
+    Wave wave;
+    float speed=1f;
+    String last="";
+    boolean pending,screenOn;
+    int dp(int d){return Math.round(getResources().getDisplayMetrics().density*d);}
+    GradientDrawable bg(int c,int radius){GradientDrawable d=new GradientDrawable();d.setColor(c);d.setCornerRadius(dp(radius));return d;}
+    LinearLayout panel(boolean row){
+        LinearLayout l=new LinearLayout(this);l.setOrientation(row?0:1);l.setGravity(Gravity.CENTER_VERTICAL);return l;
+    }
+    <T extends View> T add(LinearLayout host,T v,int w,int h,int top){
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(w,h,w==0?1:0);lp.topMargin=dp(top);
+        if(host.getOrientation()==0&&host.getChildCount()>0)lp.leftMargin=dp(8);
+        host.addView(v,lp);return v;
+    }
+    LinearLayout row(LinearLayout host){return add(host,panel(true),-1,-2,9);}
+    LinearLayout card(){
+        LinearLayout l=add(box,panel(false),-1,-2,13);
+        l.setPadding(dp(16),dp(12),dp(16),dp(15));l.setBackground(bg(CARD,22));return l;
+    }
+    TextView label(LinearLayout host,String s,int size,int color,boolean bold){
+        TextView v=new TextView(this);v.setText(s);v.setTextColor(color);v.setTextSize(size);
+        v.setTypeface(Typeface.create(bold?"sans-serif-medium":"sans-serif",0));v.setLineSpacing(dp(2),1);
+        return add(host,v,host.getOrientation()==0?0:-1,-2,host.getOrientation()==0?0:5);
+    }
+    TextView btn(LinearLayout l,String s,int color,Runnable run){
+        TextView v=label(l,s,14,color==MINT?BG:color,true);
+        v.setBackground(bg(color==MINT?MINT:LIGHT,16));v.setMinHeight(dp(47));v.setPadding(dp(9),dp(9),dp(9),dp(9));v.setGravity(Gravity.CENTER);
+        v.setOnClickListener(a->run.run());v.setFocusable(true);v.setAccessibilityDelegate(new View.AccessibilityDelegate(){
+            public void onInitializeAccessibilityNodeInfo(View x,android.view.accessibility.AccessibilityNodeInfo n){
+                super.onInitializeAccessibilityNodeInfo(x,n);n.setClassName("android.widget.Button");
+            }});
+        return v;
+    }
+    void hint(LinearLayout host,String s){label(host,s,13,DIM,false);}
+    void title(String s){label(box,s,28,WHITE,true);}
+    void section(String s){TextView v=label(box,s,13,MINT,true);v.setPadding(0,dp(18),0,0);v.setLetterSpacing(.09f);}
+    void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
+    void confirm(String title,String body,String yes,Runnable go){
+        new AlertDialog.Builder(this).setTitle(title).setMessage(body).setNegativeButton("Cancel",null).setPositiveButton(yes,(d,w)->go.run()).show();
+    }
+    interface Task {void run()throws Exception;}
+    void work(String finished,Task t){
+        new Thread(()->{try{t.run();runOnUiThread(()->{if(!isDestroyed()){toast(finished);render();}});}
+            catch(Exception e){runOnUiThread(()->{if(!isDestroyed()){toast(e instanceof IOException?e.getMessage():"Could not complete the request. Check your connection and settings.");render();}});}
+        }).start();
+    }
+    public void onCreate(Bundle b){
+        super.onCreate(b);p=Watch.prefs(this);Watch.channels(this);
+        page=panel(false);page.setGravity(Gravity.TOP);page.setBackgroundColor(BG);
+        page.setOnApplyWindowInsetsListener((v,w)->{Insets i=w.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());v.setPadding(i.left,i.top,i.right,i.bottom);return w;});
+        setContentView(page);Store.recover(getApplicationContext());
+        getOnBackInvokedDispatcher().registerOnBackInvokedCallback(0,()->{if(screen==0)finish();else go(0);});
+        accept(getIntent());
+    }
+    public void onNewIntent(Intent i){super.onNewIntent(i);accept(i);}
+    void accept(Intent i){
+        String s=i.getStringExtra("call");
+        if(s!=null&&s.matches("[0-9]+-[012]")){selected=new File(Store.root(this),s);if(selected.exists()){go(1);return;}}
+        go(0);
+    }
+    public void onResume(){super.onResume();screenOn=true;handler.removeCallbacks(tick);handler.post(tick);}
+    public void onPause(){super.onPause();screenOn=false;handler.removeCallbacks(tick);if(mp!=null&&mp.isPlaying())mp.pause();}
+    public void onDestroy(){handler.removeCallbacksAndMessages(null);release();super.onDestroy();}
+    void release(){if(mp!=null){mp.release();mp=null;}speed=1f;}
+    final Runnable tick=new Runnable(){
+        public void run(){
+            if(!screenOn)return;
+            String now=Watch.health();
+            if(screen==0&&(!now.equals(last)||revision!=Store.version)||screen==1&&revision!=Store.version)render();
+            if(status!=null&&Watch.current!=null)status.setText("●  "+Watch.route+"   "+Store.time((System.currentTimeMillis()-Watch.start)/1000));
+            if(mp!=null&&elapsed!=null){
+                int ms=mp.getCurrentPosition();elapsed.setText(Store.time(ms/1000)+"   /   "+Store.time(mp.getDuration()/1000));
+                play.setText(mp.isPlaying()?"Ⅱ  Pause":"▶  Play");wave.fraction=ms/(float)Math.max(1,mp.getDuration());wave.invalidate();
+            }
+            handler.postDelayed(this,mp==null?800:220);
+        }
+    };
+    void go(int n){release();screen=n;tab=0;render();scroll.scrollTo(0,0);}
+    void render(){
+        int y=scroll==null?0:scroll.getScrollY();revision=Store.version;last=Watch.health();
+        page.removeAllViews();status=null;elapsed=null;
+        LinearLayout bar=add(page,panel(true),-1,-2,0);bar.setPadding(dp(18),dp(10),dp(18),dp(8));
+        if(screen==0){
+            ImageView icon=new ImageView(this);icon.setImageResource(R.drawable.logo);icon.setClipToOutline(true);icon.setBackground(bg(CARD,13));add(bar,icon,dp(38),dp(38),0);
+            label(bar,"Callbook",22,WHITE,true);
+            TextView settings=btn(bar,"Settings",WHITE,()->go(2));settings.getLayoutParams().width=dp(88);((LinearLayout.LayoutParams)settings.getLayoutParams()).weight=0;
+        }else{TextView back=btn(bar,"‹  Library",WHITE,()->go(0));label(bar,screen==1?"   Call details":"   Settings",17,WHITE,true);}
+        scroll=new ScrollView(this);page.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        box=panel(false);box.setGravity(Gravity.TOP);box.setPadding(dp(18),0,dp(18),dp(44));scroll.addView(box);
+        if(screen==0)library();else if(screen==1)player();else settings();
+        scroll.post(()->scroll.scrollTo(0,y));
+    }
+    void arm(){
+        if(checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=PackageManager.PERMISSION_GRANTED){
+            pending=true;requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},4);return;
+        }
+        if(!p.getBoolean("teams",true)&&!p.getBoolean("wa",true)){toast("Select Teams or WhatsApp in Settings");return;}
+        if(!getSystemService(NotificationManager.class).areNotificationsEnabled()){toast("Enable notifications to record");return;}
+        confirm("Arm call recording?","Record selected calls only with everyone’s permission and when work policy allows. Your local microphone can record even when muted in Teams or WhatsApp. Use Mute here to silence it in Callbook.\n\n"+(p.getBoolean("live",false)?"Live transcription will send audio to OpenAI and can incur charges.":"Audio stays on this phone unless you choose to send it."),"Arm recorder",()->{
+            startForegroundService(new Intent(this,Watch.class).setAction("arm"));handler.postDelayed(this::render,400);
+        });
+    }
+    public void onRequestPermissionsResult(int code,String[] a,int[] res){super.onRequestPermissionsResult(code,a,res);if(code==4&&pending){pending=false;if(res.length>0&&res[0]==0)arm();else toast("Notifications are required for visible recording");}}
+    void control(String action){startService(new Intent(this,Watch.class).setAction(action));handler.postDelayed(this::render,300);}
+    void library(){
+        boolean running=Watch.self!=null,rec=Watch.current!=null;
+        LinearLayout top=card();top.setBackground(bg(0xff173134,23));
+        label(top,"CALL RECORDER",12,MINT,true).setLetterSpacing(.13f);
+        status=label(top,last,24,rec?RED:WHITE,true);
+        String sources=(p.getBoolean("teams",true)?"Teams":"")+(p.getBoolean("wa",true)?(p.getBoolean("teams",true)?"  +  ":"")+"WhatsApp":"");
+        hint(top,rec?(Watch.mute?"Recording remote audio only":"Local microphone on • independent of call mute"):(sources.isEmpty()?"Select a calling app in Settings":sources)+"   ·   "+(p.getBoolean("live",false)?"Live API":"On this phone"));
+        LinearLayout controls=row(top);
+        if(rec){btn(controls,"Open call",MINT,()->{selected=Watch.current;if(selected!=null)go(1);});btn(controls,"Stop",RED,()->control("stop"));}
+        else if(running)btn(controls,"Disarm",WHITE,()->control("off"));
+        else btn(controls,"Arm recorder",MINT,this::arm);
+        if(last.contains("offline")||last.contains("unavailable"))btn(top,"Restore audio access",WHITE,this::help);
+        if(!running&&p.getBoolean("requested",false))hint(top,"Monitoring stopped. Arm again before the next call.");
+        if(!Store.trouble.isEmpty())label(box,Store.trouble,14,RED,true);
+        section("RECORDINGS");
+        LinearLayout filters=row(box);
+        for(int i=0;i<3;i++){final int k=i;btn(filters,i==0?"All":Engine.LABEL[i-1],filter==i?MINT:WHITE,()->{filter=k;render();});}
+        File[] calls=Store.list(Store.root(this),"");int shown=0;
+        for(int i=calls.length-1;i>=0;i--){
+            File d=calls[i];if(!d.isDirectory()||d.equals(Watch.current))continue;
+            String source=Store.read(d,"source");
+            if(filter!=0&&!source.equals(Engine.LABEL[filter-1]))continue;
+            shown++;
+            LinearLayout c=card();LinearLayout r=row(c);
+            label(r,source,19,source.equals("Teams")?BLUE:MINT,true);
+            TextView dur=label(r,duration(d),16,WHITE,true);dur.setGravity(Gravity.END);
+            hint(c,date(d));
+            LinearLayout q=row(c);String result=Store.read(d,"state");
+            hint(q,result.isEmpty()?new File(d,"call.m4a").exists()?"On device":"Saving audio…":result);
+            btn(q,"▶  Play",WHITE,()->{selected=d;go(1);playPause();});
+            c.setOnClickListener(v->{selected=d;go(1);});
+        }
+        if(shown==0){
+            LinearLayout l=card();label(l,"No recordings yet",19,WHITE,true);
+            hint(l,"Saved calls appear here with their time, duration and playback controls.");
+        }
+        btn(row(box),"Import Teams WAV",WHITE,()->pick("audio/*",31));
+        hint(box,"Record only with permission. Callbook’s mic is separate from the mute button in your calling app.");
+    }
+    void pick(String mime,int code){
+        Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(mime);startActivityForResult(i,code);
+    }
+    String date(File d){return new SimpleDateFormat("EEE, d MMM yyyy  •  h:mm a",Locale.getDefault()).format(new Date(Long.parseLong(d.getName().split("-")[0])));}
+    String duration(File d){String ms=Store.read(d,"duration");return ms.isEmpty()?"—":Store.time(Long.parseLong(ms)/1000);}
+    void player(){
+        final File d=selected;
+        boolean active=d.equals(Watch.current);
+        title(Store.read(d,"source")+" call");hint(box,date(d));
+        LinearLayout c=card();
+        if(active){
+            status=label(c,"Recording",22,RED,true);
+            if(p.getBoolean("mic",true))btn(c,Watch.mute?"Enable my mic":"Mute here",WHITE,()->control("mute"));
+            btn(c,"Stop recording",RED,()->control("stop"));
+        }else if(new File(d,"call.m4a").exists()){
+            if(mp==null)try{
+                mp=new MediaPlayer();mp.setDataSource(new File(d,"call.m4a").toString());mp.prepare();
+                mp.setOnCompletionListener(m->m.seekTo(0));
+            }catch(Exception e){release();hint(c,"Could not open the saved audio.");}
+            if(mp!=null){
+                wave=add(c,new Wave(Store.read(d,"wave")),-1,dp(85),5);
+                elapsed=label(c,"00:00   /   "+duration(d),16,WHITE,true);elapsed.setGravity(Gravity.CENTER);
+                LinearLayout actions=row(c);
+                btn(actions,"−10 s",WHITE,()->seek(-10000));play=btn(actions,"▶  Play",MINT,this::playPause);
+                btn(actions,"+10 s",WHITE,()->seek(10000));
+                LinearLayout opt=row(c);
+                TextView rate=btn(opt,speed+"×",WHITE,()->{});
+                rate.setOnClickListener(v->{speed=speed>=2?.75f:speed+.25f;rate.setText(speed+"×");if(mp.isPlaying())mp.setPlaybackParams(mp.getPlaybackParams().setSpeed(speed));});
+                btn(opt,"Export audio",WHITE,()->saveAs(new File(d,"call.m4a"),"audio/mp4"));
+            }
+        }else{hint(c,"Audio is being finalized. If this persists, use recovery in Settings.");}
+        String warning=Store.read(d,"warning");if(!warning.isEmpty())label(box,warning,14,RED,true);
+        String signal=Store.read(d,"signal");
+        if(!signal.isEmpty()){
+            String[] val=signal.split(" ");
+            if(Integer.parseInt(val[1])<350)label(box,"Remote track is quiet. Check playback before relying on this call.",14,RED,true);
+            if(Integer.parseInt(val[0])<350)hint(box,"Very little microphone audio detected.");
+        }
+        section("CALL NOTES");
+        String state=Store.read(d,"state");if(!state.isEmpty())hint(box,state);
+        if(new File(d,"task").exists())btn(box,"Cancel queued work",RED,()->{
+            new File(d,"task").delete();try{Store.put(d,"state","Cancelled • a request already sent may finish");}catch(Exception ignored){}render();
+        });
+        else if(new File(d,"retry").exists())btn(box,"Retry from checkpoint",WHITE,()->{
+            if(new File(d,"retry").renameTo(new File(d,"task"))){Jobs.schedule(this);render();}
+        });
+        String[] labels={"Transcript","Minutes","English","Q&A"},files={"transcript","notes","english","ask"};
+        for(int r=0;r<2;r++){LinearLayout line=row(box);for(int i=r*2;i<r*2+2;i++){final int k=i;btn(line,labels[i],tab==i?MINT:WHITE,()->{tab=k;render();});}}
+        String value=Store.read(d,files[tab]);
+        if(!value.isEmpty()){
+            TextView body=label(card(),value,16,WHITE,false);body.setTextIsSelectable(true);
+            btn(box,"Export text",WHITE,()->saveAs(new File(d,files[tab]),"text/plain"));
+        }
+        if(!active&&!new File(d,"task").exists()){
+            if(tab==0){
+                btn(row(box),"Transcribe with API",MINT,()->queue("transcribe",""));
+                btn(box,"Import transcript",WHITE,()->pick("text/*",32));
+            }else if(tab==3)btn(box,"Ask about this call",WHITE,()->input("Question",false,s->queue("ask",s)));
+            else btn(box,tab==1?"Generate minutes":"Translate to English",WHITE,()->queue(files[tab],""));
+            btn(row(box),"Models & sign-in",WHITE,()->go(2));
+            btn(box,"Delete call",RED,()->confirm("Delete this recording?","Removes audio, transcript and notes from Callbook. Exported copies are unaffected.","Delete",()->{
+                if(d.equals(Jobs.active)||new File(d,"open").exists()){toast("Wait until processing finishes");return;}
+                release();try{Store.remove(d);go(0);}catch(Exception ex){toast("Unable to remove call");}
+            }));
+        }
+    }
+    void playPause(){
+        if(mp==null)return;
+        if(mp.isPlaying())mp.pause();else{mp.start();mp.setPlaybackParams(mp.getPlaybackParams().setSpeed(speed));}
+    }
+    void seek(int delta){if(mp!=null)mp.seekTo(Math.min(mp.getDuration(),Math.max(0,mp.getCurrentPosition()+delta)));}
+    class Wave extends View{
+        String data;Paint pen=new Paint(1);float fraction;
+        Wave(String s){super(Home.this);data=s;setContentDescription("Recording waveform. Drag to seek.");pen.setStrokeCap(Paint.Cap.ROUND);pen.setStrokeWidth(dp(3));}
+        protected void onDraw(Canvas canvas){
+            int n=Math.max(1,getWidth()/dp(5));float mid=getHeight()/2f;
+            for(int i=0;i<n;i++){
+                int high=2;
+                for(int j=i*data.length()/n;j<Math.min(data.length(),(i+1)*data.length()/n+1);j++)high=Math.max(high,data.charAt(j)-33);
+                float x=(i+.5f)*getWidth()/n,h=mid*high/95;
+                pen.setColor(x<=getWidth()*fraction?MINT:0xff647889);canvas.drawLine(x,mid-h,x,mid+h,pen);
+            }
+        }
+        public boolean onTouchEvent(MotionEvent ev){
+            if(mp==null)return false;
+            getParent().requestDisallowInterceptTouchEvent(true);
+            mp.seekTo((int)(Math.max(0,Math.min(1,ev.getX()/getWidth()))*mp.getDuration()),MediaPlayer.SEEK_CLOSEST);return true;
+        }
+    }
+
+    void queue(String action,String question){
+        String provider=p.getString("provider","plan");
+        boolean speech=action.equals("transcribe");
+        if(speech&&!p.contains("api")||!speech&&!p.contains(provider)){toast("Connect "+(speech?"an API key":provider.equals("plan")?"ChatGPT":"an API key")+" first");go(2);return;}
+        String info=speech?"Send audio to OpenAI via "+p.getString("speech","gpt-transcribe")+" using your paid API key.":
+          "Send this transcript to "+(provider.equals("plan")?"your ChatGPT plan":"the paid API")+" using "+p.getString("model"+provider,"a selected model")+".";
+        if(speech&&p.getBoolean("auto",false))info+=" Generate minutes using "+provider+" afterward.";
+        confirm("Process this call?",info+" Only proceed if sharing this call is permitted.","Continue",()->{
+            try{Jobs.configure(this,selected,action,question);render();}catch(Exception ex){toast(ex.getMessage());}
+        });
+    }
+    void saveAs(File f,String type){
+        export=f;startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType(type).putExtra(Intent.EXTRA_TITLE,
+            "Callbook-"+selected.getName()+"-"+f.getName()+(type.equals("text/plain")?".txt":"")),33);
+    }
+    public void onActivityResult(int code,int result,Intent i){
+        super.onActivityResult(code,result,i);if(result!=RESULT_OK||i==null||i.getData()==null)return;
+        Uri u=i.getData();final File d=selected,src=export;
+        if(code==33){work("Export complete",()->{
+            try(InputStream a=new FileInputStream(src);OutputStream o=getContentResolver().openOutputStream(u)){a.transferTo(o);}
+        });return;}
+        if(code==32){work("Transcript imported",()->{
+            try(InputStream a=getContentResolver().openInputStream(u)){
+                byte[] b=a.readNBytes(1000001);if(b.length>1000000)throw new IOException("Transcript must be under 1 MB");
+                Store.put(d,"transcript",new String(b,"UTF-8"));
+            }
+        });return;}
+        if(code==31){
+            if(Watch.current!=null){toast("Import after this call ends");return;}
+            work("Recording imported",()->{
+                try(InputStream a=getContentResolver().openInputStream(u)){
+                    byte[] h=a.readNBytes(44);java.nio.ByteBuffer b=java.nio.ByteBuffer.wrap(h).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+                    if(h.length!=44||b.getInt(0)!=0x46464952||b.getShort(20)!=1||b.getShort(22)!=2||b.getInt(24)!=16000||b.getShort(34)!=16||b.getInt(36)!=0x61746164)
+                        throw new IOException("Choose a Teams Notes 16 kHz stereo PCM WAV");
+                    Store.Session s=new Store.Session(getApplicationContext(),0,false);
+                    try{
+                        Store.put(s.dir,"warning","Imported Teams WAV • date shows import time");
+                        long remaining=Integer.toUnsignedLong(b.getInt(40));
+                        while(remaining>0){
+                            byte[] block=a.readNBytes((int)Math.min(6400,remaining));if(block.length==0)break;
+                            s.block(block.length==6400?block:Arrays.copyOf(block,6400));remaining-=block.length;
+                        }
+                    }finally{s.end(()->{});}
+                }
+            });
+        }
+    }
+    interface Answer{void accept(String s);}
+    void input(String title,boolean secret,Answer handler){
+        EditText e=new EditText(this);e.setSingleLine(secret);e.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        if(secret)e.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        AlertDialog d=new AlertDialog.Builder(this).setTitle(title).setView(e).setNegativeButton("Cancel",null).setPositiveButton(secret?"Validate":"Ask",(v,w)->{
+            String s=e.getText().toString().trim();e.getText().clear();if(!s.isEmpty())handler.accept(s);
+        }).create();if(secret)d.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);d.show();
+    }
+    void toggle(LinearLayout l,String key,String title,boolean initial){
+        Switch v=add(l,new Switch(this),-1,-2,4);v.setMinHeight(dp(48));v.setText(title);v.setTextColor(WHITE);v.setTextSize(15);
+        v.setChecked(p.getBoolean(key,initial));v.setOnCheckedChangeListener((b,on)->{
+            if(Watch.current!=null&&!key.equals("auto")){toast("Change this after the call");render();return;}
+            if(key.equals("live")&&on){
+                if(!p.contains("api")){toast("Validate an API key first");render();return;}
+                v.setChecked(false);
+                confirm("Enable automatic uploads?","Each selected call will send 32-second audio sections to OpenAI under your API key. This uses paid API requests. Enable only with permission from all participants. Translation and minutes use the analysis account selected below.","Enable live",()->{p.edit().putBoolean(key,true).apply();render();});return;
+            }
+            p.edit().putBoolean(key,on).apply();
+            if(!p.getBoolean("teams",true)&&!p.getBoolean("wa",true)&&Watch.self!=null)control("off");
+        });
+    }
+    void select(LinearLayout parent,String title,String key,List<String> ids,List<String> labels,String fallback){
+        hint(parent,title);if(ids.isEmpty()){hint(parent,"Connect and refresh to load choices.");return;}
+        String value=p.getString(key,fallback);int which=ids.indexOf(value);if(which<0)which=0;
+        if(!ids.get(which).equals(p.getString(key,"")))p.edit().putString(key,ids.get(which)).apply();
+        final int pos=which;
+        btn(parent,labels.get(pos)+"   ﹀",WHITE,()->new AlertDialog.Builder(this).setTitle(title)
+          .setSingleChoiceItems(labels.toArray(new String[0]),pos,(dialog,idx)->{
+            p.edit().putString(key,ids.get(idx)).apply();
+            if(key.startsWith("model"))p.edit().remove("effort"+key.substring(5)).apply();
+            dialog.dismiss();render();
+          }).show());
+    }
+    void settings(){
+        section("RECORDING");
+        LinearLayout l=card();toggle(l,"teams","Microsoft Teams",true);toggle(l,"wa","WhatsApp",true);toggle(l,"mic","Include my microphone",true);
+        hint(l,"Headphones can stay connected. Callbook mic access is independent of the calling app’s mute button. Consent is required.");
+        btn(l,"Audio access & recovery",WHITE,this::help);
+        if(Build.VERSION.SDK_INT>=36){
+            boolean allowed=getSystemService(NotificationManager.class).canPostPromotedNotifications();
+            btn(l,"Live updates  ·  "+(allowed?"Allowed":"Check settings"),WHITE,()->{
+                try{startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName()));}
+                catch(Exception e){startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName()));}
+            });
+        }
+        section("SPEECH TO TEXT");
+        l=card();label(l,p.contains("api")?"OpenAI API connected":"OpenAI API key",17,WHITE,true);
+        hint(l,"API transcription is billed separately. Keys and sign-in tokens are encrypted using Android Keystore. No local AI models.");
+        btn(l,p.contains("api")?"Replace API key":"Connect API key",WHITE,()->input("OpenAI API key",true,s->work("API key verified",()->Accounts.refresh(this,false,s))));
+        if(p.contains("api"))btn(l,"Forget API key",RED,()->{p.edit().remove("api").remove("catalogapi").remove("speechList").putBoolean("live",false).apply();render();});
+        ArrayList<String> speech=new ArrayList<>();
+        try{JSONArray a=new JSONArray(p.getString("speechList","[]"));for(int i=0;i<a.length();i++)speech.add(a.getString(i));}catch(Exception ignored){}
+        if(speech.isEmpty())speech.addAll(Arrays.asList(Accounts.SPEECH));
+        select(l,"Transcription model", "speech",speech,speech,"gpt-transcribe");
+        toggle(l,"separate","Separate Me and Remote",true);
+        hint(l,"Separate tracks may use two requests per section. Times mark section starts. Reasoning applies to text analysis.");
+        toggle(l,"live","Live API transcription",false);
+        toggle(l,"translate","English translation during live calls",false);
+        toggle(l,"auto","Generate minutes after transcription",false);
+        section("ANALYSIS & REASONING");
+        l=card();
+        boolean plan=p.getString("provider","plan").equals("plan");
+        String suffix=plan?"plan":"api";
+        LinearLayout line=row(l);btn(line,"ChatGPT plan",plan?MINT:WHITE,()->{p.edit().putString("provider","plan").apply();render();});
+        btn(line,"API key",!plan?MINT:WHITE,()->{p.edit().putString("provider","api").apply();render();});
+        if(plan){
+            hint(l,"Your plan supports eligible text requests. Import a transcript or use API transcription first. Usage counts toward your plan.");
+            if(!p.contains("plan"))btn(l,"Continue with ChatGPT",WHITE,()->work("ChatGPT connected",()->{Accounts.signIn(this);Accounts.refresh(this,true,null);}));
+            else btn(l,"Sign out of ChatGPT",WHITE,()->work("Signed out",()->Accounts.signOut(this)));
+            btn(l,"ChatGPT usage",WHITE,()->startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://chatgpt.com/#settings/Usage"))));
+        }
+        if(p.contains(suffix))btn(l,"Refresh available models",WHITE,()->work("Models updated",()->Accounts.refresh(this,plan,null)));
+        try{
+            JSONObject models=new JSONObject(p.getString("catalog"+suffix,"{}"));
+            ArrayList<String> ids=new ArrayList<>(),labels=new ArrayList<>();
+            for(Iterator<String> it=models.keys();it.hasNext();){String id=it.next();ids.add(id);labels.add(models.getJSONObject(id).optString("display_name",id));}
+            select(l,"Analysis model","model"+suffix,ids,labels,"gpt-6-luna");
+            JSONObject m=models.optJSONObject(p.getString("model"+suffix,""));
+            if(m!=null){
+                List<String> options=new ArrayList<>();options.add("default");
+                JSONArray arr=m.optJSONArray("supported_reasoning_levels");
+                if(arr==null)arr=m.optJSONArray("supported_reasoning_efforts");
+                if(arr!=null)for(int i=0;i<arr.length();i++){
+                    JSONObject o=arr.optJSONObject(i);String level=o==null?arr.getString(i):o.optString("effort",o.optString("reasoning_effort",""));if(!level.isEmpty())options.add(level);
+                }
+                if(options.size()==1){options.addAll(Arrays.asList("low","medium","high","xhigh"));hint(l,"Effort limits depend on the model. Default leaves the choice to the provider.");}
+                select(l,"Reasoning effort","effort"+suffix,options,options,"default");
+            }
+        }catch(Exception e){hint(l,"Refresh the model list.");}
+        section("STORAGE");
+        l=card();hint(l,"Private on-device storage • AAC stereo • 64 kbps. Audio stays here until you delete or export it.");
+        btn(l,"Recover interrupted audio",WHITE,()->{if(Watch.current==null){Store.recover(getApplicationContext());toast("Checking saved audio");}});
+    }
+    void help(){
+        String cmd="CLASSPATH=$(pm path local.teamsnote | head -1 | cut -d: -f2) app_process /system/bin local.teamsnote.Engine";
+        new AlertDialog.Builder(this).setTitle("Phone audio access").setMessage("Android restricts call playback. The recorder needs an authorized Android shell start after reboot or if the OS stops it. The command runs on this phone. An authorized on-device shell can start it. No computer is needed during calls.\n\nOpen the library and arm the recorder. Check for Armed before relying on it.\n\n"+cmd)
+        .setPositiveButton("Copy command",(d,w)->getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Callbook",cmd))).setNegativeButton("Close",null).show();
+    }
+}
