@@ -219,13 +219,15 @@ public class Home extends Activity {
         String[] labels={"Transcript","Minutes","English","Q&A"},files={"transcript","notes","english","ask"};
         for(int r=0;r<2;r++){LinearLayout line=row(box);for(int i=r*2;i<r*2+2;i++){final int k=i;btn(line,labels[i],tab==i?MINT:WHITE,()->{tab=k;render();});}}
         String value=Store.read(d,files[tab]);
+        if(tab==0&&!value.isEmpty()&&!active&&!new File(d,"task").exists())
+            btn(box,p.getBoolean("separate",true)?"Re-transcribe in call order":"Re-transcribe with API",MINT,()->queue("transcribe",""));
         if(!value.isEmpty()){
             TextView body=label(card(),value,16,WHITE,false);body.setTextIsSelectable(true);
             btn(box,"Export text",WHITE,()->saveAs(new File(d,files[tab]),"text/plain"));
         }
         if(!active&&!new File(d,"task").exists()){
             if(tab==0){
-                btn(row(box),"Transcribe with API",MINT,()->queue("transcribe",""));
+                if(value.isEmpty())btn(row(box),"Transcribe with API",MINT,()->queue("transcribe",""));
                 btn(box,"Import transcript",WHITE,()->pick("text/*",32));
             }else if(tab==3)btn(box,"Ask about this call",WHITE,()->input("Question",false,s->queue("ask",s)));
             else btn(box,tab==1?"Generate minutes":"Translate to English",WHITE,()->queue(files[tab],""));
@@ -266,6 +268,8 @@ public class Home extends Activity {
         if(speech&&!p.contains("api")||!speech&&!p.contains(provider)){toast("Connect "+(speech?"an API key":provider.equals("plan")?"ChatGPT":"an API key")+" first");go(2);return;}
         String info=speech?"Send audio to OpenAI via "+p.getString("speech","gpt-transcribe")+" using your paid API key.":
           "Send this transcript to "+(provider.equals("plan")?"your ChatGPT plan":"the paid API")+" using "+p.getString("model"+provider,"a selected model")+".";
+        if(speech&&p.getBoolean("separate",true))info+=" Each detected turn uses a separate request. Times are approximate and costs may increase.";
+        if(speech&&new File(selected,"transcript").exists())info+=" A successful transcription replaces this transcript. Export any text you want to keep first.";
         if(speech&&p.getBoolean("auto",false))info+=" Generate minutes using "+provider+" afterward.";
         confirm("Process this call?",info+" Only proceed if sharing this call is permitted.","Continue",()->{
             try{Jobs.configure(this,selected,action,question);render();}catch(Exception ex){toast(ex.getMessage());}
@@ -322,7 +326,7 @@ public class Home extends Activity {
             if(key.equals("live")&&on){
                 if(!p.contains("api")){toast("Validate an API key first");render();return;}
                 v.setChecked(false);
-                confirm("Enable automatic uploads?","Each selected call will send 32-second audio sections to OpenAI under your API key. This uses paid API requests. Enable only with permission from all participants. Translation and minutes use the analysis account selected below.","Enable live",()->{p.edit().putBoolean(key,true).apply();render();});return;
+                confirm("Enable automatic uploads?","Each selected call will send 32-second audio sections to OpenAI under your API key. Separate tracks use one paid request per detected turn. Enable only with permission from all participants. Translation and minutes use the analysis account selected below.","Enable live",()->{p.edit().putBoolean(key,true).apply();render();});return;
             }
             p.edit().putBoolean(key,on).apply();
             if(!p.getBoolean("teams",true)&&!p.getBoolean("wa",true)&&Watch.self!=null)control("off");
@@ -362,7 +366,7 @@ public class Home extends Activity {
         if(speech.isEmpty())speech.addAll(Arrays.asList(Accounts.SPEECH));
         select(l,"Transcription model", "speech",speech,speech,"gpt-transcribe");
         toggle(l,"separate","Separate Me and Remote",true);
-        hint(l,"Separate tracks may use two requests per section. Times mark section starts. Reasoning applies to text analysis.");
+        hint(l,"Separate tracks show Me and Remote in call order with approximate start times. Each detected turn uses one paid request. Overlapping speech can be hard to separate.");
         toggle(l,"live","Live API transcription",false);
         toggle(l,"translate","English translation during live calls",false);
         toggle(l,"auto","Generate minutes after transcription",false);

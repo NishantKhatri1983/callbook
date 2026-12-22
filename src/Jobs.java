@@ -30,7 +30,7 @@ public class Jobs extends JobService {
           .put("speech",p.getString("speech","gpt-transcribe")).put("action",action).put("question",question)
           .put("auto",p.getBoolean("auto",false)&&p.contains(provider)&&!model.isEmpty())
           .put("translate",p.getBoolean("translate",false)&&p.contains(provider)&&!model.isEmpty())
-          .put("separate",p.getBoolean("separate",true)).put("id",UUID.randomUUID().toString());
+          .put("timed",true).put("separate",p.getBoolean("separate",true)).put("id",UUID.randomUUID().toString());
         Store.put(dir,"task",t.toString());Store.put(dir,"state","Queued • waiting for network");
         schedule(c);
     }
@@ -75,6 +75,7 @@ public class Jobs extends JobService {
         boolean live=act.equals("live"),plan=t.getString("provider").equals("plan");
         String model=t.getString("model"),effort=t.getString("effort");
         if(live||act.equals("transcribe")){
+            boolean timed=t.optBoolean("timed")&&t.getBoolean("separate");
             StringBuilder lines=new StringBuilder();
             int n=0;
             File[] available=Store.list(d,".m4a");
@@ -85,15 +86,19 @@ public class Jobs extends JobService {
                 String line=Store.read(d,key);
                 if(line.isEmpty()){
                     Store.put(d,"state","Transcribing • "+Store.time(n*32L));
-                    line=transcribe(d,f,t,key,speech);
+                    line=timed?timedSection(d,f,t,key,speech,n*32000L):transcribe(d,f,t,key,speech);
+                    require(d,t);
                     if(live&&t.getBoolean("translate")&&!line.equals("[Quiet]")){
                         require(d,t);
-                        line+="\n"+Accounts.text(this,plan,model,effort,"Translate the following into English. Return translation only.",line);
+                        line+="\n"+Accounts.text(this,plan,model,effort,"Translate into English. Keep timestamps, speaker labels, order and overlap markers. Return only the translation.",line);
                     }
                     Store.put(d,key,line);
                 }
-                lines.append("[").append(Store.time(n*32L)).append("]  ").append(line).append("\n\n");
-                n++;Store.put(d,"transcript",lines.toString());
+                require(d,t);
+                if(!timed)lines.append("[").append(Store.time(n*32L)).append("]  ");
+                if(!timed||!line.equals("[Quiet]"))lines.append(line).append("\n\n");
+                n++;
+                if(live&&lines.length()>0)Store.put(d,"transcript",lines.toString());
             }
             if(new File(d,"open").exists()){Store.put(d,"state","Live • "+n+" sections processed");return;}
             if(live&&Store.list(d,".m4a").length>available.length){process(d,t);return;}
@@ -106,9 +111,11 @@ public class Jobs extends JobService {
                 }
                 require(d,t);
                 lines.append(Accounts.speech(this,file,speech));
-                Store.put(d,"transcript",lines.toString());
             }
+            require(d,t);
             tx=lines.toString();
+            if(tx.trim().isEmpty())throw new IOException("No speech detected. Try again with separate tracks off.");
+            if(!live)Store.put(d,"transcript",tx);
             act=t.getBoolean("auto")?"notes":"done";
         }
         if(!act.equals("done")){
@@ -127,8 +134,12 @@ public class Jobs extends JobService {
         Store.put(d,"state","Ready");new File(d,"task").delete();new File(d,"retry").delete();
         if(new File(d,"call.m4a").exists())Store.cleanChunks(d);
         for(File f:Store.list(d,""))if(f.getName().startsWith("clip-"))f.delete();
+        notifyReady(d);
+    }
+    void notifyReady(File d){
         Watch.notice(this,d,"Callbook • Results ready","Tap to view your call notes");
     }
+    String submitTurn(File clip,String speech)throws Exception{return Accounts.speech(this,clip,speech);}
     static void split(File file)throws Exception{
         MediaExtractor x=new MediaExtractor();MediaMuxer mux=null;
         try{
@@ -152,6 +163,29 @@ public class Jobs extends JobService {
             for(File f:Store.list(file.getParentFile(),".split"))if(!f.renameTo(Store.change(f,".m4a")))throw new IOException("Could not prepare recording");
         }finally{x.release();if(mux!=null)mux.release();}
     }
+    String timedSection(File d,File f,JSONObject t,String key,String speech,long baseMs)throws Exception{
+        File left=new File(getCacheDir(),"mic.wav"),right=new File(getCacheDir(),"others.wav");
+        try{
+            decode(f,left,right);
+            // The saved M4A has already been trimmed in Store.join. Live AAC
+            // sections can include up to two extra frames of encoder priming.
+            long primingMs=0;
+            if("live".equals(t.getString("action"))){
+                String count=Store.read(d,Store.change(f,".samples").getName());
+                if(!count.isEmpty()){
+                    long frames=(left.length()-Turns.HEADER)/2048;
+                    long wanted=(Long.parseLong(count)+1023)/1024;
+                    primingMs=64*Math.max(0,Math.min(2,frames-wanted));
+                }
+            }
+            String result=Turns.transcribe(d,key,left,right,new File(getCacheDir(),"turn.wav"),baseMs,primingMs,clip->{
+                require(d,t);
+                return submitTurn(clip,speech);
+            });
+            return result.isEmpty()?"[Quiet]":result;
+        }finally{left.delete();right.delete();}
+    }
+    // Finish pre-upgrade jobs with their original request grouping and checkpoints.
     String transcribe(File d,File f,JSONObject t,String key,String speech)throws Exception{
         if(!t.getBoolean("separate"))return Accounts.speech(this,f,speech);
         File left=new File(getCacheDir(),"mic.wav"),right=new File(getCacheDir(),"others.wav");

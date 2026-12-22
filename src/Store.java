@@ -146,6 +146,16 @@ final class Store {
     static void finish(Context c,File dir)throws Exception{
         for(File f:list(dir,".part"))if(!f.renameTo(change(f,".pcm")))throw new IOException("Journal recovery failed");
         for(File f:list(dir,".pcm"))compress(f);
+        File finalFile=join(dir);
+        MediaMetadataRetriever m=new MediaMetadataRetriever();
+        try{m.setDataSource(finalFile.toString());put(dir,"duration",m.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION));}
+        finally{m.release();}
+        new File(dir,"open").delete();
+        if(read(dir,"task").isEmpty()&&!new File(dir,"retry").exists())cleanChunks(dir);
+        else Jobs.schedule(c);
+        version++;
+    }
+    static File join(File dir)throws Exception{
         File[] chunks=list(dir,".m4a");
         if(chunks.length==0)throw new IOException("No recorded audio");
         File finalFile=new File(dir,"call.m4a");
@@ -183,13 +193,7 @@ final class Store {
             }finally{mux.release();}
             if(!tmp.renameTo(finalFile))throw new IOException("Join failed");
         }
-        MediaMetadataRetriever m=new MediaMetadataRetriever();
-        try{m.setDataSource(finalFile.toString());put(dir,"duration",m.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION));}
-        finally{m.release();}
-        new File(dir,"open").delete();
-        if(read(dir,"task").isEmpty()&&!new File(dir,"retry").exists())cleanChunks(dir);
-        else Jobs.schedule(c);
-        version++;
+        return finalFile;
     }
     static void cleanChunks(File dir){
         for(File f:list(dir,".m4a"))if(!f.getName().equals("call.m4a"))f.delete();

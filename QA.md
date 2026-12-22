@@ -17,3 +17,22 @@ The harness checks the Android app and recorder handshake, supported package ide
 A synthetic lifecycle test cannot establish whether a specific headset, app version or Android build will supply both audio streams. Test each selected calling app with permission. Check both tracks, speaker routing, the local mute button, notification visibility, automatic stop and rearming. A signal peak alone does not establish intelligibility.
 
 Cloud sign-in, paid transcription, model availability, long meetings, overnight reliability, interruptions and recovery after a reboot need separate validation. Do not use private meeting data as a public test fixture.
+
+## Turn ordering regression
+
+The QA APK includes a standalone Android test runner. It uses synthetic stereo tones, real AAC encoding and decoding, and a stub transcription callback. It tests saved and live delivery, a short reply, overlap, section timing, a failed request, checkpoint recovery and preservation of the old text. It requires no API credentials. It does not measure speech recognition quality.
+
+After building the test APK, run the following from PowerShell with one authorized device connected.
+
+```powershell
+$dir=(adb shell mktemp -d /data/local/tmp/cbturn.XXXXXX).Trim()
+if ($dir -notmatch '^/data/local/tmp/cbturn[.][a-zA-Z0-9]{6}$') { throw 'Test directory missing' }
+try {
+    adb push out/qa/Callbook.apk "$dir/check.apk"
+    adb shell "chmod 444 $dir/check.apk && CLASSPATH=$dir/check.apk app_process /system/bin local.teamsnote.TurnCheck $dir"
+    if ($LASTEXITCODE) { throw 'Turn tests failed' }
+} finally {
+    adb shell rm -f "$dir/check.apk"
+    adb shell rmdir "$dir"
+}
+```

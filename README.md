@@ -20,7 +20,7 @@ Download the signed APK and matching SHA-256 checksum from [GitHub Releases](../
 
 The UI targets Android 16 and has a minimum SDK of 33. The recording engine uses Android shell privileges and non-public audio APIs. **Installing the APK alone does not grant call audio access.** Device firmware, profile policy and OS updates can prevent recording. The current engine targets the primary Android user and the standard Teams and WhatsApp packages. Managed profiles and other package variants are outside the tested scope.
 
-The engine and UI run on the same phone. Once activated, recording needs no desktop server or network connection. Restart the engine after a reboot or if Android stops the shell process. Test with a consenting participant on your device before relying on it.
+The engine and UI run on the same phone. Once activated, recording needs no desktop server or network connection. An app update attempts to resume monitoring if it was previously armed. Restart the engine after a reboot or if Android stops the shell process. Test with a consenting participant on your device before relying on it.
 
 ## Build and install
 
@@ -52,7 +52,13 @@ Tap **Stop recording** to skip the rest of a call or **Disarm** to stop monitori
 | Minutes, English translation and Q&A | ChatGPT plan or OpenAI API key |
 | Transcript import and playback | Offline |
 
-**Live API transcription** is off by default. Enabling it sends completed 32-second sections from selected calls to OpenAI. Network and Android scheduling add latency. Section times indicate approximate starts. Separate-track processing can issue two requests per section. The labels distinguish microphone and playback, without identifying individual participants.
+**Separate Me and Remote** is on by default. Callbook detects speech independently on the two audio tracks, then sorts the turns by their start times. Each line shows an approximate time and a microphone or playback label. The overlap marker means the other track was still active when this turn started. Labels cannot distinguish individuals on the remote side. Noise, echo and quiet or very short replies can affect detection. Continuous speech may split at a section boundary.
+
+**Each detected turn uses a separate paid transcription request.** This can increase request count, cost and processing time. Turn separation runs on the phone and uses your chosen speech model for transcription. Switch off separate tracks for combined audio without turn labels.
+
+**Live API transcription** is off by default. If enabled, processing begins after each 32-second section closes and after the final partial section. Network and Android scheduling add latency. Previously queued tasks keep the request grouping they started with.
+
+To update an old transcript, enable separate tracks, open the call and select **Transcript → Re-transcribe in call order**. This sends the audio for paid processing again. The previous text stays available until transcription succeeds. Export it first if you want both versions. Regenerate any older notes or translation as needed.
 
 Choose the analysis account, model and supported reasoning effort in Settings. ChatGPT sign-in uses the system browser and a temporary on-device loopback callback. Plan access is limited to eligible text requests here. See [ChatGPT plan limits](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations) and [file transcription](https://developers.openai.com/api/docs/guides/speech-to-text).
 
