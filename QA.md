@@ -36,3 +36,5 @@ try {
     adb shell rmdir "$dir"
 }
 ```
+
+Additional checks cover a partial set of stale audio files, gaps in the sequence, invalid word times, overlapping channel responses, continuous signals, Hindi and English multipart fields, and previous transcript recovery. The four-section test identifies audio by tone frequency independently of submission order. Confirm that all four markers appear at their original positions and the last one appears last. The word timing test uses simulated responses. Verify recognition quality and tap-to-play on a consenting test call separately.

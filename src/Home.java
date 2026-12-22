@@ -221,9 +221,13 @@ public class Home extends Activity {
         String value=Store.read(d,files[tab]);
         if(tab==0&&!value.isEmpty()&&!active&&!new File(d,"task").exists())
             btn(box,p.getBoolean("separate",true)?"Re-transcribe in call order":"Re-transcribe with API",MINT,()->queue("transcribe",""));
+        if(tab==0&&mp!=null&&value.startsWith("["))hint(box,"Tap a timestamp to listen from that point.");
         if(!value.isEmpty()){
             TextView body=label(card(),value,16,WHITE,false);body.setTextIsSelectable(true);
+            if(tab==0&&mp!=null)linkTimes(body,value);
             btn(box,"Export text",WHITE,()->saveAs(new File(d,files[tab]),"text/plain"));
+            if(tab==0&&new File(d,"previous-transcript").exists())
+                btn(box,"Export previous transcript",WHITE,()->saveAs(new File(d,"previous-transcript"),"text/plain"));
         }
         if(!active&&!new File(d,"task").exists()){
             if(tab==0){
@@ -236,6 +240,28 @@ public class Home extends Activity {
                 if(d.equals(Jobs.active)||new File(d,"open").exists()){toast("Wait until processing finishes");return;}
                 release();try{Store.remove(d);go(0);}catch(Exception ex){toast("Unable to remove call");}
             }));
+        }
+    }
+    void linkTimes(TextView body,String text){
+        java.util.regex.Matcher m=java.util.regex.Pattern.compile("(?m)^\\[(\\d{2,5}):([0-5]\\d)(?:\\.(\\d))?\\]").matcher(text);
+        android.text.SpannableString styled=new android.text.SpannableString(text);
+        int links=0;
+        while(m.find()){
+            long ms=Long.parseLong(m.group(1))*60000+Integer.parseInt(m.group(2))*1000+
+                (m.group(3)==null?0:Integer.parseInt(m.group(3))*100);
+            if(ms>=mp.getDuration())continue;
+            styled.setSpan(new android.text.style.ClickableSpan(){
+                public void onClick(View v){
+                    if(mp==null||body.getWindowToken()==null)return;
+                    mp.seekTo(Math.max(0,ms-250),MediaPlayer.SEEK_CLOSEST);
+                    if(!mp.isPlaying())playPause();
+                }
+            },m.start(),m.end(),android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            links++;
+        }
+        if(links>0){
+            body.setText(styled);body.setLinksClickable(true);body.setLinkTextColor(MINT);
+            body.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
         }
     }
     void playPause(){
@@ -262,16 +288,37 @@ public class Home extends Activity {
         }
     }
 
+    static final List<String> LANG_IDS=Arrays.asList("auto","hi-en","hi","en");
+    static final List<String> LANG_LABELS=Arrays.asList("Automatic","Hindi + English","Hindi","English");
     void queue(String action,String question){
         String provider=p.getString("provider","plan");
         boolean speech=action.equals("transcribe");
         if(speech&&!p.contains("api")||!speech&&!p.contains(provider)){toast("Connect "+(speech?"an API key":provider.equals("plan")?"ChatGPT":"an API key")+" first");go(2);return;}
         String info=speech?"Send audio to OpenAI via "+p.getString("speech","gpt-transcribe")+" using your paid API key.":
           "Send this transcript to "+(provider.equals("plan")?"your ChatGPT plan":"the paid API")+" using "+p.getString("model"+provider,"a selected model")+".";
-        if(speech&&p.getBoolean("separate",true))info+=" Each detected turn uses a separate request. Times are approximate and costs may increase.";
-        if(speech&&new File(selected,"transcript").exists())info+=" A successful transcription replaces this transcript. Export any text you want to keep first.";
+        if(speech&&p.getBoolean("separate",true))info+="whisper-1".equals(p.getString("speech",""))?
+            " Use word times from each track, up to two requests per section. Hindi + English uses Hindi.":
+            " Each speech clip uses a separate request. Times are approximate and costs may increase.";
+        if(speech&&new File(selected,"transcript").exists())info+=" The previous transcript will remain available for export until the next replacement.";
         if(speech&&p.getBoolean("auto",false))info+=" Generate minutes using "+provider+" afterward.";
-        confirm("Process this call?",info+" Only proceed if sharing this call is permitted.","Continue",()->{
+        final String details=info+" Only proceed if sharing this call is permitted.";
+        if(speech){
+            String lang=p.getString("speechLanguage","auto");
+            if(lang.equals("auto")&&java.util.regex.Pattern.compile("[\\u0900-\\u097f]").matcher(Store.read(selected,"transcript")).find())lang="hi-en";
+            int choice=Math.max(0,LANG_IDS.indexOf(lang));
+            File call=selected;
+            new AlertDialog.Builder(this).setTitle("Spoken language for this call")
+                .setSingleChoiceItems(LANG_LABELS.toArray(new String[0]),choice,null)
+                .setNegativeButton("Cancel",null).setPositiveButton("Next",(dialog,w)->{
+                    int pos=((AlertDialog)dialog).getListView().getCheckedItemPosition();
+                    confirm("Transcribe • "+LANG_LABELS.get(pos),details,"Continue",()->{
+                        try{Jobs.configure(this,call,action,question,LANG_IDS.get(pos));render();}
+                        catch(Exception ex){toast(ex.getMessage());}
+                    });
+                }).show();
+            return;
+        }
+        confirm("Process this call?",details,"Continue",()->{
             try{Jobs.configure(this,selected,action,question);render();}catch(Exception ex){toast(ex.getMessage());}
         });
     }
@@ -326,7 +373,7 @@ public class Home extends Activity {
             if(key.equals("live")&&on){
                 if(!p.contains("api")){toast("Validate an API key first");render();return;}
                 v.setChecked(false);
-                confirm("Enable automatic uploads?","Each selected call will send 32-second audio sections to OpenAI under your API key. Separate tracks use one paid request per detected turn. Enable only with permission from all participants. Translation and minutes use the analysis account selected below.","Enable live",()->{p.edit().putBoolean(key,true).apply();render();});return;
+                confirm("Enable automatic uploads?","Each selected call will send 32-second audio sections to OpenAI under your API key. Separate tracks may use multiple paid requests per section. Enable only with permission from all participants. Translation and minutes use the analysis account selected below.","Enable live",()->{p.edit().putBoolean(key,true).apply();render();});return;
             }
             p.edit().putBoolean(key,on).apply();
             if(!p.getBoolean("teams",true)&&!p.getBoolean("wa",true)&&Watch.self!=null)control("off");
@@ -365,8 +412,11 @@ public class Home extends Activity {
         try{JSONArray a=new JSONArray(p.getString("speechList","[]"));for(int i=0;i<a.length();i++)speech.add(a.getString(i));}catch(Exception ignored){}
         if(speech.isEmpty())speech.addAll(Arrays.asList(Accounts.SPEECH));
         select(l,"Transcription model", "speech",speech,speech,"gpt-transcribe");
+        select(l,"Spoken language","speechLanguage",LANG_IDS,LANG_LABELS,"auto");
         toggle(l,"separate","Separate Me and Remote",true);
-        hint(l,"Separate tracks show Me and Remote in call order with approximate start times. Each detected turn uses one paid request. Overlapping speech can be hard to separate.");
+        hint(l,"whisper-1".equals(p.getString("speech",""))?
+            "Separate tracks use word timestamps with up to two paid requests per section. This legacy model accepts one language, so Hindi + English uses Hindi.":
+            "Separate tracks use one paid request per speech clip. Start times are estimated. Choose Hindi + English for mixed calls. For word timing, select whisper-1 if available.");
         toggle(l,"live","Live API transcription",false);
         toggle(l,"translate","English translation during live calls",false);
         toggle(l,"auto","Generate minutes after transcription",false);

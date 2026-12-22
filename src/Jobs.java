@@ -20,16 +20,21 @@ public class Jobs extends JobService {
               .setPersisted(true).setMinimumLatency(0).setBackoffCriteria(20000,JobInfo.BACKOFF_POLICY_EXPONENTIAL).build());
     }
     static void configure(Context c,File dir,String action,String question)throws Exception{
+        configure(c,dir,action,question,Watch.prefs(c).getString("speechLanguage","auto"));
+    }
+    static void configure(Context c,File dir,String action,String question,String language)throws Exception{
         SharedPreferences p=Watch.prefs(c);
         String provider=p.getString("provider","plan");
         String model=p.getString("model"+provider,"");
         if(!action.equals("live")&&!action.equals("transcribe")&&(model.isEmpty()||!p.contains(provider)))throw new IOException("Choose a connected analysis model in Settings");
         if((action.equals("live")||action.equals("transcribe"))&&!p.contains("api"))throw new IOException("Connect an API key for transcription");
+        if(action.equals("transcribe")&&new File(dir,"open").exists())throw new IOException("Wait for the recording to finish saving");
         if(!Store.read(dir,"task").isEmpty())throw new IOException("This call already has a queued task");
         JSONObject t=new JSONObject().put("provider",provider).put("model",model).put("effort",p.getString("effort"+provider,"default"))
           .put("speech",p.getString("speech","gpt-transcribe")).put("action",action).put("question",question)
           .put("auto",p.getBoolean("auto",false)&&p.contains(provider)&&!model.isEmpty())
           .put("translate",p.getBoolean("translate",false)&&p.contains(provider)&&!model.isEmpty())
+          .put("language",language).put("timeline",2)
           .put("timed",true).put("separate",p.getBoolean("separate",true)).put("id",UUID.randomUUID().toString());
         Store.put(dir,"task",t.toString());Store.put(dir,"state","Queued • waiting for network");
         schedule(c);
@@ -78,15 +83,28 @@ public class Jobs extends JobService {
             boolean timed=t.optBoolean("timed")&&t.getBoolean("separate");
             StringBuilder lines=new StringBuilder();
             int n=0;
+            File saved=new File(d,"call.m4a");
+            if(!live&&t.optInt("timeline")>=2){
+                require(d,t);
+                if(!saved.isFile())throw new IOException("Recording unavailable");
+                // A cancelled split or a partial live job can leave stale fragments.
+                // Rebuild from playback audio on every attempt. Keep text checkpoints.
+                Store.cleanChunks(d);
+                if(Store.list(d,".m4a").length!=1)throw new IOException("Cannot reset old audio fragments");
+                for(File stale:Store.list(d,".split"))if(!stale.delete())throw new IOException("Cannot reset split");
+                if(saved.length()>24000000||t.getBoolean("separate"))split(saved);
+            }
             File[] available=Store.list(d,".m4a");
+            verifySequence(available);
             for(File f:available){
                 if(f.getName().equals("call.m4a"))continue;
                 require(d,t);
-                String key="clip-"+t.getString("id")+"-"+n;
+                int section=Integer.parseInt(f.getName().substring(0,7));
+                String key="clip-"+t.getString("id")+"-"+section;
                 String line=Store.read(d,key);
                 if(line.isEmpty()){
                     Store.put(d,"state","Transcribing • "+Store.time(n*32L));
-                    line=timed?timedSection(d,f,t,key,speech,n*32000L):transcribe(d,f,t,key,speech);
+                    line=timed?timedSection(d,f,t,key,speech,section*32000L):transcribe(d,f,t,key,speech);
                     require(d,t);
                     if(live&&t.getBoolean("translate")&&!line.equals("[Quiet]")){
                         require(d,t);
@@ -107,15 +125,20 @@ public class Jobs extends JobService {
                 if(!file.exists())throw new IOException("Recording unavailable");
                 Store.put(d,"state","Transcribing saved audio");
                 if(file.length()>24000000||t.getBoolean("separate")){
+                    if(!live&&t.optInt("timeline")>=2)throw new IOException("No audio sections available");
                     split(file);process(d,t);return;
                 }
                 require(d,t);
-                lines.append(Accounts.speech(this,file,speech));
+                lines.append(Accounts.speech(this,file,speech,t.optString("language")));
             }
             require(d,t);
             tx=lines.toString();
             if(tx.trim().isEmpty())throw new IOException("No speech detected. Try again with separate tracks off.");
-            if(!live)Store.put(d,"transcript",tx);
+            if(!live){
+                String previous=Store.read(d,"transcript");
+                if(!previous.isEmpty()&&!previous.equals(tx))Store.put(d,"previous-transcript",previous);
+                Store.put(d,"transcript",tx);
+            }
             act=t.getBoolean("auto")?"notes":"done";
         }
         if(!act.equals("done")){
@@ -139,7 +162,20 @@ public class Jobs extends JobService {
     void notifyReady(File d){
         Watch.notice(this,d,"Callbook • Results ready","Tap to view your call notes");
     }
-    String submitTurn(File clip,String speech)throws Exception{return Accounts.speech(this,clip,speech);}
+    static void verifySequence(File[] files)throws IOException{
+        int next=0;
+        for(File file:files){
+            if(file.getName().equals("call.m4a"))continue;
+            if(!file.getName().equals(String.format(Locale.US,"%07d.m4a",next++)))
+                throw new IOException("Missing audio section. Re-transcribe from the saved recording");
+        }
+    }
+    String submitTurn(File clip,String speech,String language)throws Exception{
+        return Accounts.speech(this,clip,speech,language);
+    }
+    JSONObject submitWords(File track,String language)throws Exception{
+        return Accounts.speechResponse(this,track,"whisper-1",language,true);
+    }
     static void split(File file)throws Exception{
         MediaExtractor x=new MediaExtractor();MediaMuxer mux=null;
         try{
@@ -166,7 +202,7 @@ public class Jobs extends JobService {
     String timedSection(File d,File f,JSONObject t,String key,String speech,long baseMs)throws Exception{
         File left=new File(getCacheDir(),"mic.wav"),right=new File(getCacheDir(),"others.wav");
         try{
-            decode(f,left,right);
+            int[] peaks=decode(f,left,right);
             // The saved M4A has already been trimmed in Store.join. Live AAC
             // sections can include up to two extra frames of encoder priming.
             long primingMs=0;
@@ -178,16 +214,32 @@ public class Jobs extends JobService {
                     primingMs=64*Math.max(0,Math.min(2,frames-wanted));
                 }
             }
+            String language=t.optString("language","auto");
+            if(t.optInt("timeline")>=2&&"whisper-1".equals(speech)){
+                WordTimeline timeline=new WordTimeline();
+                for(int side=0;side<2;side++){
+                    if(peaks[side]<350)continue;
+                    File track=side==0?left:right;
+                    String id=key+"-words-"+side;
+                    String cache=Store.read(d,id);
+                    require(d,t);
+                    JSONObject result=cache.isEmpty()?submitWords(track,language):new JSONObject(cache);
+                    timeline.add(side,result,(track.length()-Turns.HEADER)/32);
+                    if(cache.isEmpty())Store.put(d,id,result.toString());
+                }
+                String text=timeline.render(baseMs,primingMs);
+                return text.isEmpty()?"[Quiet]":text;
+            }
             String result=Turns.transcribe(d,key,left,right,new File(getCacheDir(),"turn.wav"),baseMs,primingMs,clip->{
                 require(d,t);
-                return submitTurn(clip,speech);
+                return submitTurn(clip,speech,language);
             });
             return result.isEmpty()?"[Quiet]":result;
         }finally{left.delete();right.delete();}
     }
     // Finish pre-upgrade jobs with their original request grouping and checkpoints.
     String transcribe(File d,File f,JSONObject t,String key,String speech)throws Exception{
-        if(!t.getBoolean("separate"))return Accounts.speech(this,f,speech);
+        if(!t.getBoolean("separate"))return Accounts.speech(this,f,speech,t.optString("language"));
         File left=new File(getCacheDir(),"mic.wav"),right=new File(getCacheDir(),"others.wav");
         try{
             int[] peaks=decode(f,left,right);
@@ -198,7 +250,7 @@ public class Jobs extends JobService {
                 String words=Store.read(d,id);
                 if(words.isEmpty()){
                     require(d,t);
-                    words=Accounts.speech(this,channel==0?left:right,speech);
+                    words=Accounts.speech(this,channel==0?left:right,speech,t.optString("language"));
                     Store.put(d,id,words);
                 }
                 if(!words.isEmpty())text.append(channel==0?"Me • ":"Remote • ").append(words).append("\n");

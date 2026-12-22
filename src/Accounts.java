@@ -176,18 +176,39 @@ final class Accounts {
         if(!plan)edit.putString("speechList",speech.toString());
         edit.apply();
     }
-    static String speech(Context c,File f,String model)throws Exception{
+    static String field(String boundary,String name,String value){
+        return "--"+boundary+"\r\nContent-Disposition: form-data; name=\""+name+"\"\r\n\r\n"+value+"\r\n";
+    }
+    static String speechFields(String boundary,String model,String lang,boolean words){
+        String fields=field(boundary,"model",model);
+        if(model.equals("gpt-transcribe")){
+            if(lang.equals("hi-en")||lang.equals("hi"))fields+=field(boundary,"languages[]","hi");
+            if(lang.equals("hi-en")||lang.equals("en"))fields+=field(boundary,"languages[]","en");
+            if(lang.equals("hi-en")||lang.equals("hi"))
+                fields+=field(boundary,"prompt","A phone conversation. Hindi is written in Devanagari. English words use Latin script. Keep the original spoken language.");
+        }else if(lang.equals("hi")||lang.equals("en")||lang.equals("hi-en")){
+            fields+=field(boundary,"language",lang.equals("en")?"en":"hi");
+        }
+        if(words){
+            if(!model.equals("whisper-1"))throw new IllegalArgumentException("Word timing requires whisper-1");
+            fields+=field(boundary,"response_format","verbose_json")+field(boundary,"timestamp_granularities[]","word");
+        }
+        return fields;
+    }
+    static String speech(Context c,File f,String model,String lang)throws Exception{
+        return speechResponse(c,f,model,lang,false).getString("text").trim();
+    }
+    static JSONObject speechResponse(Context c,File f,String model,String lang,boolean words)throws Exception{
         if(f.length()>24900000)throw new IOException("Split audio before upload");
         String bound="cb"+random();
         HttpURLConnection h=open(API+"/audio/transcriptions",token(c,false));
         h.setDoOutput(true);h.setRequestProperty("Content-Type","multipart/form-data; boundary="+bound);
         String ext=f.getName().endsWith(".wav")?"wav":"m4a";
-        byte[] head=("--"+bound+"\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n"+model+
-            "\r\n--"+bound+"\r\nContent-Disposition: form-data; name=\"file\"; filename=\"clip."+ext+"\"\r\nContent-Type: audio/"+(ext.equals("wav")?"wav":"mp4")+"\r\n\r\n").getBytes(UTF_8);
+        byte[] head=(speechFields(bound,model,lang,words)+"--"+bound+"\r\nContent-Disposition: form-data; name=\"file\"; filename=\"clip."+ext+"\"\r\nContent-Type: audio/"+(ext.equals("wav")?"wav":"mp4")+"\r\n\r\n").getBytes(UTF_8);
         byte[] tail=("\r\n--"+bound+"--\r\n").getBytes(UTF_8);
         h.setFixedLengthStreamingMode(head.length+tail.length+f.length());
         try(OutputStream o=h.getOutputStream();InputStream in=new FileInputStream(f)){o.write(head);in.transferTo(o);o.write(tail);}
-        return new JSONObject(read(h)).getString("text").trim();
+        return new JSONObject(read(h));
     }
     static String text(Context c,boolean plan,String model,String effort,String prompt,String input)throws Exception{
         JSONObject body=new JSONObject().put("model",model).put("stream",true).put("store",false)
