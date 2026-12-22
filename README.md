@@ -12,6 +12,10 @@ Callbook is an experimental Android recorder and audio library for authorized Mi
 - Can import a 16 kHz stereo PCM16 WAV with a standard 44-byte header, or a plain text transcript.
 - Offers API transcription, translation, meeting minutes and questions about a transcript. Recording works without signing in.
 
+## Share a saved recording
+
+Open a saved call and tap **Share recording** below the player. Choose Gmail, WhatsApp or ChatGPT when installed and available, or **More apps** for the Android share sheet. The destination receives temporary read access to the complete M4A. No export step is required. The attachment excludes transcripts, notes and account details. Once you choose an app, it can copy the audio. Check permissions and the intended destination first. Attachment limits and processing depend on the receiving app.
+
 ## Install a release
 
 Download the signed APK and matching SHA-256 checksum from [GitHub Releases](../../releases/latest). Verify the download before installing it. The APK contains no account, API key or recordings. Follow the activation instructions below after installing it. To build and publish a new version with the original signing identity, see [Releasing](RELEASING.md).

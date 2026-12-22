@@ -44,3 +44,7 @@ Additional checks cover a partial set of stale audio files, gaps in the sequence
 Run the standalone test above again with the class name local.teamsnote.ContextCheck in place of local.teamsnote.TurnCheck. It checks draft-only and automatic finalization, original and proposed versions, blocked numeric and speaker changes, per-track retry checkpoints, late speech, silent channels and a repeated phrase across a long recording boundary.
 
 On an idle test device, check the version picker, export and timestamp links. With a permitted test recording, compare the original audio with both drafts and final results, particularly at overlaps. Try a correction and inspect the original, approved version and subsequent analysis. Confirm that automatic reprocessing and correction suggestions are off on a fresh install. Stub responses cannot validate cloud access or transcription accuracy.
+
+## Sharing
+
+The instrumentation harness checks a generated M4A, its display name, size, MIME type, read-only URI grant and invalid path rejection. With a synthetic saved call, verify the three shortcuts appear only for available audio handlers. Check cancellation and More apps. Use a separate offline test receiver to check read access to the selected M4A and rejection of writes and unrelated URIs. Never send private calls as test attachments.

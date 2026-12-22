@@ -11,6 +11,26 @@ public class Check extends Instrumentation {
     Bundle args,report=new Bundle();
     public void onCreate(Bundle b){super.onCreate(b);args=b;start();}
     void check(boolean b,String name){if(!b)throw new AssertionError(name);report.putString(name,"PASS");}
+    void verifyShare(Context c,File d)throws Exception{
+        ContentResolver resolver=c.getContentResolver();
+        Intent intent=AudioShare.send(c,d,null);
+        android.net.Uri uri=intent.getParcelableExtra(Intent.EXTRA_STREAM,android.net.Uri.class);
+        check(Intent.ACTION_SEND.equals(intent.getAction())&&"audio/mp4".equals(intent.getType())&&
+            uri.equals(intent.getClipData().getItemAt(0).getUri())&&intent.getFlags()==Intent.FLAG_GRANT_READ_URI_PERMISSION,"Audio intent");
+        try(android.database.Cursor cursor=resolver.query(uri,null,null,null,null)){
+            check(cursor.moveToFirst()&&cursor.getString(0).endsWith(".m4a")&&cursor.getLong(1)==new File(d,"call.m4a").length(),"Audio metadata");
+        }
+        try(InputStream data=resolver.openInputStream(uri)){
+            check(data.readNBytes(8)[4]=='f',"Open M4A");
+        }
+        try{resolver.openFileDescriptor(uri,"rw").close();throw new AssertionError("Writable audio");}
+        catch(FileNotFoundException expected){}
+        for(android.net.Uri invalid:new android.net.Uri[]{uri.buildUpon().appendPath("transcript").build(),AudioShare.uri(c,".."),AudioShare.uri(c,"123-0/../456-0")}){
+            try{AudioShare.recording(c,invalid);throw new AssertionError("Invalid URI accepted");}
+            catch(FileNotFoundException expected){}
+        }
+        check(true,"Share restrictions");
+    }
     public void onStart(){
         Context c=getTargetContext();
         try{
@@ -112,6 +132,7 @@ public class Check extends Instrumentation {
                 ss.end(done::countDown);check(done.await(50,TimeUnit.SECONDS),"Compression");
                 File audio=new File(ss.dir,"call.m4a");
                 check(audio.exists()&&audio.length()>20000&&audio.length()<500000,"Saved M4A");
+                verifyShare(c,ss.dir);
                 MediaPlayer player=new MediaPlayer();
                 try{
                     player.setDataSource(audio.toString());player.prepare();int duration=player.getDuration();

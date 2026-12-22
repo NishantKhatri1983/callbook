@@ -200,6 +200,12 @@ public class Home extends Activity {
                 rate.setOnClickListener(v->{speed=speed>=2?.75f:speed+.25f;rate.setText(speed+"×");if(mp.isPlaying())mp.setPlaybackParams(mp.getPlaybackParams().setSpeed(speed));});
                 btn(opt,"Export audio",WHITE,()->saveAs(new File(d,"call.m4a"),"audio/mp4"));
             }
+            if(!new File(d,"open").exists()){
+                TextView share=btn(c,"Share recording",MINT,()->shareRecording(d));
+                Drawable icon=getDrawable(android.R.drawable.ic_menu_share).mutate();
+                icon.setTint(BG);
+                share.setCompoundDrawablesRelativeWithIntrinsicBounds(icon,null,null,null);
+            }
         }else{hint(c,"Audio is being finalized. If this persists, use recovery in Settings.");}
         String warning=Store.read(d,"warning");if(!warning.isEmpty())label(box,warning,14,RED,true);
         String signal=Store.read(d,"signal");
@@ -381,6 +387,47 @@ public class Home extends Activity {
         confirm("Process this call?",details,"Continue",()->{
             try{Jobs.configure(this,selected,action,question);render();}catch(Exception ex){toast(ex.getMessage());}
         });
+    }
+    void shareRecording(File call){
+        final Intent audio;
+        try{audio=AudioShare.send(this,call,null);}
+        catch(FileNotFoundException ex){toast("Recording unavailable");return;}
+        LinearLayout panel=panel(false);
+        panel.setPadding(dp(18),dp(18),dp(18),dp(18));
+        label(panel,"Share recording",21,WHITE,true);
+        hint(panel,"The complete M4A includes both tracks. Share only with permission. Notes stay private.");
+        AlertDialog dialog=new AlertDialog.Builder(this).setView(panel).setNegativeButton("Cancel",null).create();
+        String[] labels={"Gmail","WhatsApp","ChatGPT","More apps"};
+        String[] apps={"com.google.android.gm","com.whatsapp","com.openai.chatgpt",null};
+        int count=0;
+        LinearLayout line=null;
+        for(int i=0;i<apps.length;i++){
+            String target=apps[i];
+            Intent intent=new Intent(audio).setPackage(target);
+            Drawable icon;
+            if(target!=null){
+                if(intent.resolveActivity(getPackageManager())==null)continue;
+                try{icon=getPackageManager().getApplicationIcon(target);}
+                catch(PackageManager.NameNotFoundException ex){continue;}
+            }else{
+                icon=getDrawable(android.R.drawable.ic_menu_more).mutate();
+                icon.setTint(MINT);
+            }
+            if(count++%2==0)line=row(panel);
+            TextView choice=btn(line,labels[i],WHITE,()->{
+                dialog.dismiss();
+                try{
+                    AudioShare.recording(this,intent.getParcelableExtra(Intent.EXTRA_STREAM,Uri.class));
+                    startActivity(target==null?Intent.createChooser(intent,"Share recording"):intent);
+                }catch(FileNotFoundException ex){toast("Recording unavailable");}
+                catch(ActivityNotFoundException|SecurityException ex){toast("Unable to share. Try More apps.");}
+            });
+            icon.setBounds(0,0,dp(32),dp(32));
+            choice.setCompoundDrawables(null,icon,null,null);
+            choice.setCompoundDrawablePadding(dp(5));
+        }
+        if(dialog.getWindow()!=null)dialog.getWindow().setBackgroundDrawable(bg(CARD,24));
+        dialog.show();
     }
     void saveAs(File f,String type){
         export=f;startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType(type).putExtra(Intent.EXTRA_TITLE,
