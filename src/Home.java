@@ -29,7 +29,7 @@ public class Home extends Activity {
     TextView elapsed,play,status,detail;
     Wave wave;
     float speed=1f;
-    String last="";
+    String last="",edition="";
     boolean pending,screenOn;
     int dp(int d){return Math.round(getResources().getDisplayMetrics().density*d);}
     GradientDrawable bg(int c,int radius){GradientDrawable d=new GradientDrawable();d.setColor(c);d.setCornerRadius(dp(radius));return d;}
@@ -104,7 +104,7 @@ public class Home extends Activity {
             handler.postDelayed(this,mp==null?800:220);
         }
     };
-    void go(int n){release();screen=n;tab=0;render();scroll.scrollTo(0,0);}
+    void go(int n){release();screen=n;tab=0;edition="";render();scroll.scrollTo(0,0);}
     void render(){
         int y=scroll==null?0:scroll.getScrollY();revision=Store.version;last=Watch.health();
         page.removeAllViews();status=null;elapsed=null;
@@ -218,16 +218,45 @@ public class Home extends Activity {
         });
         String[] labels={"Transcript","Minutes","English","Q&A"},files={"transcript","notes","english","ask"};
         for(int r=0;r<2;r++){LinearLayout line=row(box);for(int i=r*2;i<r*2+2;i++){final int k=i;btn(line,labels[i],tab==i?MINT:WHITE,()->{tab=k;render();});}}
+        boolean idle=!active&&!new File(d,"task").exists()&&!new File(d,"open").exists();
+        if(tab==0&&new File(d,"transcript").exists()){
+            String title=Store.read(d,"edition");
+            List<String> ids=new ArrayList<>(),names=new ArrayList<>();
+            for(String key:new String[]{"corrected","transcript","draft","raw-tracks","previous-transcript"}){
+                if(!new File(d,key).exists()||key.equals("draft")&&title.equals("Live draft"))continue;
+                ids.add(key);
+                names.add(key.equals("corrected")?"Reviewed":key.equals("draft")?"Live draft":
+                    key.equals("raw-tracks")?"Raw tracks":key.equals("previous-transcript")?"Previous":
+                    title.isEmpty()?"Original":title);
+            }
+            int choice=Math.max(0,ids.indexOf(edition));
+            files[0]=ids.get(choice);
+            LinearLayout tools=card();
+            if(ids.size()>1)btn(tools,names.get(choice)+"   ﹀",WHITE,()->new AlertDialog.Builder(this)
+                .setTitle("Transcript versions").setSingleChoiceItems(names.toArray(new String[0]),choice,(dlg,i)->{
+                    edition=ids.get(i);dlg.dismiss();render();
+                }).show());
+            else label(tools,names.get(0),16,MINT,true);
+            if(files[0].equals("raw-tracks"))hint(tools,"Original model responses grouped by channel. Adjacent sections may repeat words.");
+            else if(files[0].equals("draft"))hint(tools,"Provisional speech from live sections.");
+            else if(files[0].equals("corrected"))hint(tools,"Your approved edits are used for new minutes, translations and questions.");
+            else if(title.equals("Live draft"))hint(tools,"Provisional. Create a final transcript to use longer sections.");
+            if(idle){
+                btn(tools,title.equals("Live draft")?"Create final transcript":"Re-transcribe saved call",MINT,()->{edition="";queue("transcribe","");});
+                if(new File(d,"suggested").exists())btn(tools,"Review suggested changes",MINT,()->reviewChanges(d));
+                else if(!new File(d,"corrected").exists())btn(tools,"Suggest corrections",WHITE,()->queue("correct",""));
+                else btn(tools,"Undo approved edits",WHITE,()->confirm("Remove reviewed version?","The original transcript is kept.","Undo",()->{
+                    if(new File(d,"corrected").delete()){edition="";try{Store.put(d,"state","Ready");}catch(IOException ignored){}render();}
+                }));
+            }
+        }
         String value=Store.read(d,files[tab]);
-        if(tab==0&&!value.isEmpty()&&!active&&!new File(d,"task").exists())
-            btn(box,p.getBoolean("separate",true)?"Re-transcribe in call order":"Re-transcribe with API",MINT,()->queue("transcribe",""));
-        if(tab==0&&mp!=null&&value.startsWith("["))hint(box,"Tap a timestamp to listen from that point.");
+        if(tab==0&&value.contains(" ~ • "))hint(box,"~ marks uncertain phrase placement. Times are estimates.");
+        if(tab==0&&mp!=null&&value.startsWith("["))hint(box,"Tap a timestamp to check the recording.");
         if(!value.isEmpty()){
             TextView body=label(card(),value,16,WHITE,false);body.setTextIsSelectable(true);
             if(tab==0&&mp!=null)linkTimes(body,value);
             btn(box,"Export text",WHITE,()->saveAs(new File(d,files[tab]),"text/plain"));
-            if(tab==0&&new File(d,"previous-transcript").exists())
-                btn(box,"Export previous transcript",WHITE,()->saveAs(new File(d,"previous-transcript"),"text/plain"));
         }
         if(!active&&!new File(d,"task").exists()){
             if(tab==0){
@@ -241,6 +270,35 @@ public class Home extends Activity {
                 release();try{Store.remove(d);go(0);}catch(Exception ex){toast("Unable to remove call");}
             }));
         }
+    }
+    void reviewChanges(File d){
+        String original=Store.read(d,"transcript"),proposal=Store.read(d,"suggested");
+        String[] lines=original.split("\n",-1),edits=proposal.split("\n",-1);
+        if(lines.length!=edits.length){toast("Suggestions no longer match");return;}
+        ArrayList<Integer> indexes=new ArrayList<>();
+        ArrayList<String> options=new ArrayList<>();
+        for(int i=0;i<lines.length;i++)if(!lines[i].equals(edits[i])){
+            indexes.add(i);options.add(lines[i]+"\n→ "+edits[i]);
+        }
+        boolean[] accepted=new boolean[options.size()];
+        new AlertDialog.Builder(this).setTitle("Choose edits to apply")
+            .setMultiChoiceItems(options.toArray(new String[0]),accepted,(dialog,i,on)->accepted[i]=on)
+            .setNegativeButton("Later",null)
+            .setNeutralButton("Discard all",(dialog,w)->{
+                if(new File(d,"suggested").delete())try{Store.put(d,"state","Ready");render();}catch(IOException ex){toast("Save failed");}
+            })
+            .setPositiveButton("Apply selected",(dialog,w)->{
+                if(new File(d,"task").exists()||!Store.read(d,"transcript").equals(original)){toast("Transcript has changed");return;}
+                int count=0;
+                for(int j=0;j<accepted.length;j++)if(accepted[j]){
+                    int line=indexes.get(j);lines[line]=edits[line];count++;
+                }
+                if(count==0){toast("No changes selected");return;}
+                try{
+                    Store.put(d,"corrected",String.join("\n",lines));new File(d,"suggested").delete();
+                    Store.put(d,"state","Ready • reviewed");edition="corrected";render();
+                }catch(IOException ex){toast("Could not save edits");}
+            }).show();
     }
     void linkTimes(TextView body,String text){
         java.util.regex.Matcher m=java.util.regex.Pattern.compile("(?m)^\\[(\\d{2,5}):([0-5]\\d)(?:\\.(\\d))?\\]").matcher(text);
@@ -298,8 +356,10 @@ public class Home extends Activity {
           "Send this transcript to "+(provider.equals("plan")?"your ChatGPT plan":"the paid API")+" using "+p.getString("model"+provider,"a selected model")+".";
         if(speech&&p.getBoolean("separate",true))info+="whisper-1".equals(p.getString("speech",""))?
             " Use word times from each track, up to two requests per section. Hindi + English uses Hindi.":
-            " Each speech clip uses a separate request. Times are approximate and costs may increase.";
-        if(speech&&new File(selected,"transcript").exists())info+=" The previous transcript will remain available for export until the next replacement.";
+            " Each active track uses one paid request per roughly three minutes. Phrase times are estimated.";
+        if(speech&&new File(selected,"transcript").exists())info+=" The previous original remains available. Reviewed edits and suggestions will be reset on success.";
+        if(speech&&p.getBoolean("review",false))info+=" Request correction suggestions using the analysis account.";
+        if(action.equals("correct"))info+=" You can review each change before applying it.";
         if(speech&&p.getBoolean("auto",false))info+=" Generate minutes using "+provider+" afterward.";
         final String details=info+" Only proceed if sharing this call is permitted.";
         if(speech){
@@ -335,7 +395,8 @@ public class Home extends Activity {
         if(code==32){work("Transcript imported",()->{
             try(InputStream a=getContentResolver().openInputStream(u)){
                 byte[] b=a.readNBytes(1000001);if(b.length>1000000)throw new IOException("Transcript must be under 1 MB");
-                Store.put(d,"transcript",new String(b,"UTF-8"));
+                Review.replace(d,new String(b,"UTF-8"),"Imported");
+                new File(d,"raw-tracks").delete();edition="";
             }
         });return;}
         if(code==31){
@@ -370,10 +431,18 @@ public class Home extends Activity {
         Switch v=add(l,new Switch(this),-1,-2,4);v.setMinHeight(dp(48));v.setText(title);v.setTextColor(WHITE);v.setTextSize(15);
         v.setChecked(p.getBoolean(key,initial));v.setOnCheckedChangeListener((b,on)->{
             if(Watch.current!=null&&!key.equals("auto")){toast("Change this after the call");render();return;}
+            if((key.equals("finalPass")||key.equals("review"))&&on){
+                v.setChecked(false);
+                boolean audio=key.equals("finalPass");
+                confirm(audio?"Send audio again after live calls?":"Request suggestions after final processing?",
+                    audio?"When live transcription and separate GPT tracks are enabled, the full recording will also go to OpenAI in longer sections. This incurs additional API charges.":
+                    "Final transcripts will go to your selected analysis account. Usage applies. Only the edits you approve will be used.",
+                    "Enable",()->{p.edit().putBoolean(key,true).apply();render();});return;
+            }
             if(key.equals("live")&&on){
                 if(!p.contains("api")){toast("Validate an API key first");render();return;}
                 v.setChecked(false);
-                confirm("Enable automatic uploads?","Each selected call will send 32-second audio sections to OpenAI under your API key. Separate tracks may use multiple paid requests per section. Enable only with permission from all participants. Translation and minutes use the analysis account selected below.","Enable live",()->{p.edit().putBoolean(key,true).apply();render();});return;
+                confirm("Enable automatic uploads?","Each selected call will send 32-second audio sections to OpenAI under your API key. Separate tracks may use multiple paid requests per section."+(p.getBoolean("finalPass",false)?" Automatic finalization may also send the entire call again.":"")+" Enable only with permission from all participants. Translation and minutes use the analysis account selected below.","Enable live",()->{p.edit().putBoolean(key,true).apply();render();});return;
             }
             p.edit().putBoolean(key,on).apply();
             if(!p.getBoolean("teams",true)&&!p.getBoolean("wa",true)&&Watch.self!=null)control("off");
@@ -416,9 +485,16 @@ public class Home extends Activity {
         toggle(l,"separate","Separate Me and Remote",true);
         hint(l,"whisper-1".equals(p.getString("speech",""))?
             "Separate tracks use word timestamps with up to two paid requests per section. This legacy model accepts one language, so Hindi + English uses Hindi.":
-            "Separate tracks use one paid request per speech clip. Start times are estimated. Choose Hindi + English for mixed calls. For word timing, select whisper-1 if available.");
+            "Live drafts use 32-second sections. Final transcripts use up to three minutes per track with a short overlap. Each active track uses one paid request per section. Phrase timing is approximate.");
         toggle(l,"live","Live API transcription",false);
         toggle(l,"translate","English translation during live calls",false);
+        section("AFTER THE CALL");
+        l=card();
+        if(p.getBoolean("separate",true)&&!"whisper-1".equals(p.getString("speech","")))
+            toggle(l,"finalPass","Finalize live drafts automatically",false);
+        hint(l,"You can always request a final transcript from a saved call. Automatic finalization adds a second paid audio pass for live GPT drafts with separate tracks.");
+        toggle(l,"review","Suggest corrections to final text",false);
+        hint(l,"Uses your selected analysis model. Check each suggestion before applying it. Original wording stays available.");
         toggle(l,"auto","Generate minutes after transcription",false);
         section("ANALYSIS & REASONING");
         l=card();

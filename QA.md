@@ -38,3 +38,9 @@ try {
 ```
 
 Additional checks cover a partial set of stale audio files, gaps in the sequence, invalid word times, overlapping channel responses, continuous signals, Hindi and English multipart fields, and previous transcript recovery. The four-section test identifies audio by tone frequency independently of submission order. Confirm that all four markers appear at their original positions and the last one appears last. The word timing test uses simulated responses. Verify recognition quality and tap-to-play on a consenting test call separately.
+
+## Continuous speech and review
+
+Run the standalone test above again with the class name local.teamsnote.ContextCheck in place of local.teamsnote.TurnCheck. It checks draft-only and automatic finalization, original and proposed versions, blocked numeric and speaker changes, per-track retry checkpoints, late speech, silent channels and a repeated phrase across a long recording boundary.
+
+On an idle test device, check the version picker, export and timestamp links. With a permitted test recording, compare the original audio with both drafts and final results, particularly at overlaps. Try a correction and inspect the original, approved version and subsequent analysis. Confirm that automatic reprocessing and correction suggestions are off on a fresh install. Stub responses cannot validate cloud access or transcription accuracy.

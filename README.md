@@ -49,20 +49,28 @@ Tap **Stop recording** to skip the rest of a call or **Disarm** to stop monitori
 | Feature | Connection |
 | --- | --- |
 | File or incremental transcription | OpenAI API key, billed separately |
-| Minutes, English translation and Q&A | ChatGPT plan or OpenAI API key |
+| Correction suggestions, minutes, English translation and Q&A | ChatGPT plan or OpenAI API key |
 | Transcript import and playback | Offline |
 
 **Separate Me and Remote** is on by default. Callbook detects speech independently on the two audio tracks, then sorts the turns by their start times. Each line shows an approximate time and a microphone or playback label. The overlap marker means the other track was still active when this turn started. Labels cannot distinguish individuals on the remote side. Noise, echo and quiet or very short replies can affect detection. Continuous speech may split at a section boundary.
 
 Choose **Settings → Speech to text → Spoken language** for live calls. Saved calls have a separate language picker before confirmation. When the default is Automatic and the existing transcript contains Devanagari, the picker suggests Hindi + English. This does not change your default. Only `gpt-transcribe` accepts both hints together. The other listed models use Hindi for that choice.
 
-With separate tracks enabled, GPT transcription uses a paid request per detected clip, splitting long spans near a low-energy point. This can increase request count and split a word. The optional legacy `whisper-1` model instead uses word times from each active track in a section and merges them by start time. It sends up to two paid requests per section. Availability depends on your account and [OpenAI model support](https://developers.openai.com/api/docs/guides/speech-to-text). Switch off separate tracks for combined audio without speaker labels.
+### Live drafts and final transcripts
 
-Tap a linked timestamp in a saved transcript to play from just before that point. Playback is local and does not request a new transcript.
+With separate GPT tracks enabled, each active channel gets one paid request per section. Live drafts use 32-second sections and a final partial section. Longer context is available through **Create final transcript** or **Re-transcribe saved call**. For a short conversation the final pass submits the complete audio of each active channel. For longer recordings it processes roughly three minutes per channel at a time, overlapping adjacent windows by about four seconds. It removes matching repeated phrases at the boundary. Different wording can leave repetitions. **Raw tracks** retains the original window responses.
 
-**Live API transcription** is off by default. If enabled, processing begins after each 32-second section closes and after the final partial section. Network and Android scheduling add latency. Previously queued tasks keep the request grouping they started with.
+The phone detects speech activity and estimates phrase boundaries from duration, pauses and punctuation. Where available, matching word sequences from the live draft or a previous transcript provide additional timing clues. The final text comes from the fresh recognition. A tilde (~) flags uncertain placement. Even unmarked times are estimates. Tap a timestamp to check the audio. Crosstalk, noise, recognition omissions and fast exchanges can still shift words. A single remote track does not identify individual participants.
 
-To update an old transcript, enable separate tracks, open the call and select **Transcript → Re-transcribe in call order**. This sends the audio for paid processing again. The app rebuilds sections from the complete saved recording. After successful replacement, **Export previous transcript** lets you save the previous version. Only one previous version is kept. Regenerate any older notes or translation as needed.
+**Live API transcription** and **Finalize live drafts automatically** are separate opt-ins. Automatic finalization requires live transcription, separate tracks and a GPT speech model. It uploads audio again and incurs additional API usage. Live translation appears under English. Existing jobs keep the settings recorded when they started.
+
+The optional legacy model whisper-1 uses word times from active channels in 32-second sections. Turn off separation for mixed audio without speaker labels. These modes support a manual saved pass. Check [model support](https://developers.openai.com/api/docs/guides/speech-to-text) before relying on a particular model.
+
+### Review and export
+
+Use the version selector on **Transcript** to inspect the draft, final wording, raw tracks, previous transcript or approved changes. **Export text** exports the selected version. New transcription keeps one previous original. Export approved edits before replacing a transcript.
+
+**Suggest corrections** sends the transcript to the selected analysis account. You can opt in to automatic suggestions after final transcription. Review the proposed replacements, select individual edits and apply them. The app rejects changes to speaker prefixes, timestamps and digit strings. Check names, amounts and intent yourself. The original remains available. Future manual minutes, translations and questions use approved edits. Existing notes and live translations do not change automatically. Automatic minutes use the recognized transcript before manual approval.
 
 Choose the analysis account, model and supported reasoning effort in Settings. ChatGPT sign-in uses the system browser and a temporary on-device loopback callback. Plan access is limited to eligible text requests here. See [ChatGPT plan limits](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations) and [file transcription](https://developers.openai.com/api/docs/guides/speech-to-text).
 
