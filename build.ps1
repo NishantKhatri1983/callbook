@@ -18,7 +18,7 @@ if($TestBuild){$files+=(Get-ChildItem tests -Filter *.java).FullName}
 Invoke-BuildStep javac -J-Xmx90m -encoding UTF-8 --release 11 -classpath $lib -d "$dir\classes" @files
 Invoke-BuildStep jar cf "$dir\app.jar" -C "$dir\classes" .
 Invoke-BuildStep java -Xmx112m '-XX:ActiveProcessorCount=2' -cp "$b\lib\d8.jar" com.android.tools.r8.D8 --min-api 33 --lib $lib --output "$dir\dex" "$dir\app.jar"
-Invoke-BuildStep jar uf "$dir\base.apk" -C "$dir\dex" classes.dex
+Invoke-BuildStep jar uf "$dir\base.apk" activate.sh -C "$dir\dex" classes.dex
 Invoke-BuildStep "$b\zipalign.exe" -f -p 4 "$dir\base.apk" "$dir\aligned.apk"
 $key=Join-Path $SigningDirectory 'callbook.p12'
 $passwordFile=Join-Path $SigningDirectory 'sign.pass'

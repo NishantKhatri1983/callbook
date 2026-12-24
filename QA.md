@@ -48,3 +48,9 @@ On an idle test device, check the version picker, export and timestamp links. Wi
 ## Sharing
 
 The instrumentation harness checks a generated M4A, its display name, size, MIME type, read-only URI grant and invalid path rejection. With a synthetic saved call, verify the three shortcuts appear only for available audio handlers. Check cancellation and More apps. Use a separate offline test receiver to check read access to the selected M4A and rejection of writes and unrelated URIs. Never send private calls as test attachments.
+
+## Listener recovery
+
+On a fresh, idle test profile with notifications granted, both apps accessible and no live uploads, activate the bundled launcher and run `adb shell am instrument -w -r -e recovery true local.teamsnote/.Check`. This temporarily disconnects the test service, checks the delayed warning, restores the link, checks sticky notification actions, interrupts the service, verifies mute and stop decisions, then disarms and verifies recovery stays off.
+
+On an isolated test package, also interrupt just its audio child while idle. Check for a single replacement child and automatic reconnection. Launching the activation command twice must leave only one audio process. Confirm that stopping the entire session produces an offline warning, that restarting the launcher clears it, and that Android Stop requires a fresh Arm action. Never interrupt a production call.

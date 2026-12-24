@@ -16,12 +16,25 @@ public class Watch extends Service {
     static volatile long beat,start;
     static volatile String status="Monitoring off",route="";
     static volatile boolean mute,skip;
+    int source;
+    // Persist only the user's controls, so a replacement engine cannot undo them mid-call.
+    static void guard(Context c,int id,boolean stop,boolean muted){
+        SharedPreferences.Editor e=prefs(c).edit();
+        if(stop||muted)e.putInt("guardSource",id).putBoolean("guardStop",stop);
+        else e.remove("guardSource").remove("guardStop");
+        e.commit();
+    }
+    static int answer(Context c,int id){
+        SharedPreferences p=prefs(c);
+        if(p.getInt("guardSource",-1)==id)return p.getBoolean("guardStop",false)?0:2;
+        return p.getBoolean("mic",true)?1:2;
+    }
     volatile boolean running;
     volatile ParcelFileDescriptor socket;
     PowerManager.WakeLock lock;
     static SharedPreferences prefs(Context c){return c.getSharedPreferences("callbook",0);}
     static String health(){
-        if(self!=null&&SystemClock.elapsedRealtime()-beat>6000)return "Recorder unavailable";
+        if(self!=null&&SystemClock.uptimeMillis()-beat>9000)return "Recorder unavailable";
         return status;
     }
     static void channels(Context c){
@@ -60,55 +73,93 @@ public class Watch extends Service {
         }else n.addAction(new Notification.Action.Builder(null,"Disarm",action("off")).build());
         return n.build();
     }
-    void update(String text){
+    synchronized void update(String text){
+        if(!running||self!=this)return;
         if(!status.equals(text))qa(this,text);
         status=text;
         if(running)getSystemService(NotificationManager.class).notify(1,build());
     }
-    boolean allowed(){
-        NotificationManager m=getSystemService(NotificationManager.class);
-        return m.areNotificationsEnabled()&&m.getNotificationChannel(CH).getImportance()!=0;
-    }
+    boolean allowed(){return Recovery.allowed(this);}
     public IBinder onBind(Intent i){return null;}
     public int onStartCommand(Intent i,int flags,int id){
-        String a=i==null?"arm":i.getAction();
+        String a=i==null?"resume":i.getAction();
         if("off".equals(a)){off();return START_NOT_STICKY;}
         if("stop".equals(a)||"mute".equals(a)){
-            if(current!=null){if("stop".equals(a))skip=true;else{mute=!mute;update(status);}}
-            if(!running)stopSelf();return START_NOT_STICKY;
+            if(current!=null){
+                if("stop".equals(a))skip=true;else mute=!mute;
+                guard(this,source,skip,mute);
+                if(!skip)update(status);
+            }
+            if(running)return START_STICKY;
+            stopSelf();return START_NOT_STICKY;
         }
-        if(!running){
-            channels(this);running=true;self=this;status="Checking recorder";beat=SystemClock.elapsedRealtime();
-            startForeground(1,build());prefs(this).edit().putBoolean("requested",true).apply();
-            new Thread(this::loop,"CallbookMonitor").start();
+        if(running)return START_STICKY;
+        channels(this);
+        boolean manual="arm".equals(a);
+        if(!allowed()||(!manual&&!Recovery.requested(this))){
+            stopSelf();return START_NOT_STICKY;
         }
+        status="Checking recorder";beat=SystemClock.uptimeMillis();
+        try{startForeground(1,build());}
+        catch(IllegalStateException|SecurityException denied){
+            status="Monitoring off";stopSelf();
+            Recovery.alert(this,"Monitoring paused","Open Callbook to resume monitoring.");
+            return START_NOT_STICKY;
+        }
+        running=true;self=this;
+        if(manual||!prefs(this).contains("armedAt"))
+            prefs(this).edit().putBoolean("requested",true).putLong("armedAt",System.currentTimeMillis()).commit();
+        new Thread(this::loop,"CallbookMonitor").start();
         return START_STICKY;
     }
     void off(){
-        prefs(this).edit().putBoolean("requested",false).apply();
-        running=false;
-        try{if(socket!=null)socket.close();}catch(Exception ignored){}
+        disconnect();
+        Recovery.disarm(this);
         stopSelf();
     }
-    public void onDestroy(){
+    synchronized void disconnect(){
         running=false;
-        try{if(socket!=null)socket.close();}catch(Exception ignored){}
+        synchronized(Link.life){Link.life.notifyAll();}
+        ParcelFileDescriptor s=socket;
+        if(s!=null){
+            try{android.system.Os.shutdown(s.getFileDescriptor(),android.system.OsConstants.SHUT_RDWR);}catch(Exception ignored){}
+        }
+    }
+    public void onDestroy(){
+        disconnect();
         if(self==this){self=null;status="Monitoring off";}
         super.onDestroy();
     }
     int mask(){
         return (prefs(this).getBoolean("teams",true)?1:0)|(prefs(this).getBoolean("wa",true)?2:0);
     }
+    long offlineSince=-1;
+    boolean warned;
+    synchronized void disconnected(){
+        if(!running||self!=this)return;
+        long now=SystemClock.uptimeMillis();
+        if(offlineSince<0){
+            offlineSince=now;
+            update("Reconnecting audio");
+        }else if(!warned&&now-offlineSince>=15000){
+            warned=true;
+            update("Audio access offline");
+            Recovery.alert(this,"Callbook cannot detect calls","Tap to restore phone audio access. Callbook will keep checking.");
+        }
+    }
     void loop(){
         while(running){
             try{
-                if(!allowed()||mask()==0){off();break;}
+                if(!allowed()){off();break;}
                 connect();
             }catch(Exception ex){
-                if(running){
-                    Log.w("Callbook","Capture link: "+ex);
-                    update("Audio access offline");
-                    for(int i=0;i<10&&running;i++){beat=SystemClock.elapsedRealtime();SystemClock.sleep(500);}
+                if(!running)break;
+                if(offlineSince<0)Log.w("Callbook","Audio link interrupted: "+ex.getClass().getSimpleName());
+                disconnected();
+                synchronized(Link.life){
+                    beat=SystemClock.uptimeMillis();
+                    try{if(running)Link.life.wait(warned?5000:1500);}
+                    catch(InterruptedException ignored){}
                 }
             }
         }
@@ -118,13 +169,14 @@ public class Watch extends Service {
         boolean interrupted=true;int blocks=0;boolean gap=false;
         try(ParcelFileDescriptor s=Link.connect()){
             socket=s;
+            if(!running)return;
             // Receive timeout is configured before transfer by the descriptor owner.
             DataOutputStream out=new DataOutputStream(new FileOutputStream(s.getFileDescriptor()));
             DataInputStream in=new DataInputStream(new FileInputStream(s.getFileDescriptor()));
             out.writeByte(mask());
-            byte[] pcm=new byte[6400];long checked=0;
+            byte[] pcm=new byte[6400];long checked=0,idleSince=-1;
             while(running){
-                int op=in.readUnsignedByte();beat=SystemClock.elapsedRealtime();
+                int op=in.readUnsignedByte();if(!running)return;beat=SystemClock.uptimeMillis();
                 if(beat-checked>1000){
                     checked=beat;
                     if(!allowed()){off();return;}
@@ -132,15 +184,25 @@ public class Watch extends Service {
                 if(op==Engine.READY){
                     int supported=in.readUnsignedByte();
                     if((mask()&supported)==0)throw new IOException("No supported apps");
+                    offlineSince=-1;warned=false;
+                    Recovery.clear(this);
                     update((mask()&supported)==mask()?"Armed":"Only one app accessible");
-                }else if(op==Engine.IDLE){
+                }else if(op==Engine.IDLE||op==Engine.SKIPPING){
+                    if(op==Engine.SKIPPING)idleSince=beat-Engine.GRACE;
+                    else if(prefs(this).contains("guardSource")){
+                        if(idleSince<0)idleSince=beat;
+                        if(beat-idleSince>=Engine.GRACE)guard(this,0,false,false);
+                    }
                     out.writeByte(mask());
                 }else if(op==Engine.START){
                     int id=in.readUnsignedByte();
                     if(id>1||(mask()&(1<<id))==0||!allowed()){out.writeByte(0);return;}
+                    idleSince=-1;
+                    int answer=answer(this,id);
+                    if(answer==0){out.writeByte(0);continue;}
                     lock=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"Callbook:active");
                     lock.acquire(8*3600000L);
-                    route=Engine.LABEL[id];skip=false;mute=!prefs(this).getBoolean("mic",true);
+                    source=id;route=Engine.LABEL[id];skip=false;mute=answer==2;
                     session=new Store.Session(this,id,prefs(this).getBoolean("live",false));
                     start=session.start;current=session.dir;blocks=0;gap=false;
                     update("Recording "+route);
@@ -156,12 +218,15 @@ public class Watch extends Service {
                     if(!gap){gap=true;qa(this,"Voice playback stopped • waiting for teardown");}
                     out.writeByte(skip?0:mute?2:1);
                 }else if(op==Engine.END){
-                    closeSession(session,false);session=null;update("Armed");
+                    closeSession(session,false);session=null;
+                    if(!skip&&prefs(this).getInt("guardSource",-1)==source)guard(this,source,false,false);
+                    update("Armed");
                 }else if(op==Engine.FAIL){
                     String err=in.readUTF();notice(this,null,"Capture unsuccessful",err);throw new IOException(err);
                 }else throw new IOException("Unexpected recorder state");
             }
         }finally{
+            socket=null;
             if(session!=null)closeSession(session,interrupted);
             if(lock!=null&&lock.isHeld())lock.release();
         }

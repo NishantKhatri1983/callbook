@@ -15,7 +15,13 @@ public class Link extends ContentProvider {
         if(Binder.getCallingUid()!=2000||!"attach".equals(method)||extras==null)throw new SecurityException();
         IBinder b=extras.getBinder("engine");
         if(b==null)throw new SecurityException();
-        recorder=b;
+        synchronized(life){
+            recorder=b;
+            life.notifyAll();
+        }
+        // Leave the shell Binder transaction before making any Android service calls.
+        Context app=getContext().getApplicationContext();
+        new Handler(Looper.getMainLooper()).post(()->Recovery.restore(app));
         Bundle result=new Bundle();result.putBinder("life",life);return result;
     }
     public String getType(Uri u){return null;}

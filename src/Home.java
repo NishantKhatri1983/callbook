@@ -87,7 +87,7 @@ public class Home extends Activity {
         if(s!=null&&s.matches("[0-9]+-[012]")){selected=new File(Store.root(this),s);if(selected.exists()){go(1);return;}}
         go(0);
     }
-    public void onResume(){super.onResume();screenOn=true;handler.removeCallbacks(tick);handler.post(tick);}
+    public void onResume(){super.onResume();Recovery.restore(this);screenOn=true;handler.removeCallbacks(tick);handler.post(tick);}
     public void onPause(){super.onPause();screenOn=false;handler.removeCallbacks(tick);if(mp!=null&&mp.isPlaying())mp.pause();}
     public void onDestroy(){handler.removeCallbacksAndMessages(null);release();super.onDestroy();}
     void release(){if(mp!=null){mp.release();mp=null;}speed=1f;}
@@ -124,7 +124,7 @@ public class Home extends Activity {
             pending=true;requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},4);return;
         }
         if(!p.getBoolean("teams",true)&&!p.getBoolean("wa",true)){toast("Select Teams or WhatsApp in Settings");return;}
-        if(!getSystemService(NotificationManager.class).areNotificationsEnabled()){toast("Enable notifications to record");return;}
+        if(!Recovery.allowed(this)){toast("Enable Recorder & live timer notifications to record");return;}
         confirm("Arm call recording?","Record selected calls only with everyone’s permission and when work policy allows. Your local microphone can record even when muted in Teams or WhatsApp. Use Mute here to silence it in Callbook.\n\n"+(p.getBoolean("live",false)?"Live transcription will send audio to OpenAI and can incur charges.":"Audio stays on this phone unless you choose to send it."),"Arm recorder",()->{
             startForegroundService(new Intent(this,Watch.class).setAction("arm"));handler.postDelayed(this::render,400);
         });
@@ -142,8 +142,9 @@ public class Home extends Activity {
         if(rec){btn(controls,"Open call",MINT,()->{selected=Watch.current;if(selected!=null)go(1);});btn(controls,"Stop",RED,()->control("stop"));}
         else if(running)btn(controls,"Disarm",WHITE,()->control("off"));
         else btn(controls,"Arm recorder",MINT,this::arm);
+        if(last.contains("offline"))hint(top,"Call detection is paused. Restore phone audio access. Re-arming alone cannot restart the audio process.");
         if(last.contains("offline")||last.contains("unavailable"))btn(top,"Restore audio access",WHITE,this::help);
-        if(!running&&p.getBoolean("requested",false))hint(top,"Monitoring stopped. Arm again before the next call.");
+        if(!running&&p.getBoolean("requested",false))hint(top,"Monitoring paused. Waiting for the recorder to resume.");
         if(!Store.trouble.isEmpty())label(box,Store.trouble,14,RED,true);
         section("RECORDINGS");
         LinearLayout filters=row(box);
@@ -578,8 +579,8 @@ public class Home extends Activity {
         btn(l,"Recover interrupted audio",WHITE,()->{if(Watch.current==null){Store.recover(getApplicationContext());toast("Checking saved audio");}});
     }
     void help(){
-        String cmd="CLASSPATH=$(pm path local.teamsnote | head -1 | cut -d: -f2) app_process /system/bin local.teamsnote.Engine";
-        new AlertDialog.Builder(this).setTitle("Phone audio access").setMessage("Android restricts call playback. The recorder needs an authorized Android shell start after reboot or if the OS stops it. The command runs on this phone. An authorized on-device shell can start it. No computer is needed during calls.\n\nOpen the library and arm the recorder. Check for Armed before relying on it.\n\n"+cmd)
+        String cmd="unzip -p \"$(pm path --user 0 local.teamsnote | head -1 | cut -d: -f2)\" activate.sh | sh";
+        new AlertDialog.Builder(this).setTitle("Phone audio access").setMessage("Callbook needs an authorized Android shell on this phone. Run the command below after reboot or if audio access stays offline. It starts the audio process and retries unexpected exits while the shell session survives.\n\nIf already armed, Callbook reconnects automatically. Otherwise choose Arm recorder. Check for Armed before relying on it.\n\n"+cmd)
         .setPositiveButton("Copy command",(d,w)->getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Callbook",cmd))).setNegativeButton("Close",null).show();
     }
 }

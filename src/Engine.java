@@ -13,7 +13,7 @@ public final class Engine {
     static final int GRACE=8000;
     static final String[] APPS = {"com.microsoft.teams","com.whatsapp"};
     static final String[] LABEL = {"Teams","WhatsApp"};
-    static final int IDLE=0, START=1, BLOCK=2, END=3, FAIL=4, GAP=5, READY=6;
+    static final int IDLE=0, START=1, BLOCK=2, END=3, FAIL=4, GAP=5, READY=6, SKIPPING=7;
     static int uid(String name) throws Exception {
         Process proc = new ProcessBuilder("pm","list","packages","--user","0","-U",name).start();
         try(BufferedReader r = new BufferedReader(new InputStreamReader(proc.getInputStream()))){
@@ -84,7 +84,16 @@ public final class Engine {
                 }
                 android.os.IBinder life=result.getBinder("life");
                 System.out.println("Callbook attached");
-                while(life.pingBinder())SystemClock.sleep(2500);
+                // Polling a frozen, disarmed app with synchronous Binder calls can kill it.
+                java.util.concurrent.CountDownLatch gone=new java.util.concurrent.CountDownLatch(1);
+                android.os.IBinder.DeathRecipient death=gone::countDown;
+                try{
+                    life.linkToDeath(death,0);
+                    try{gone.await();}
+                    finally{life.unlinkToDeath(death,0);}
+                }
+                catch(android.os.DeadObjectException alreadyGone){}
+                SystemClock.sleep(1000);
                 if(uid("local.teamsnote")!=client)return;
             }catch(Exception ex){ex.printStackTrace();SystemClock.sleep(10000);}
         }
@@ -105,19 +114,18 @@ public final class Engine {
         while(mask!=0){
             int id=detect(mask);
             if(id<0){
-                if(SystemClock.elapsedRealtime()-skippedAt>8000)skip=-1;
+                if(SystemClock.elapsedRealtime()-skippedAt>GRACE)skip=-1;
             }else if(id!=skip){
                 out.writeByte(START);out.writeByte(id);
                 int answer=in.readUnsignedByte();
-                if(answer==0)return;
                 boolean stopped;
-                try{stopped=capture(id,answer,in,out); }
+                try{stopped=answer==0||capture(id,answer,in,out);}
                 catch(IOException ex){throw ex;}
                 catch(Exception ex){out.writeByte(FAIL);out.writeUTF("Audio access failed • "+ex.getClass().getSimpleName());return;}
-                out.writeByte(END);
+                if(answer!=0)out.writeByte(END);
                 skip=stopped?id:-1;skippedAt=SystemClock.elapsedRealtime();
             }else skippedAt=SystemClock.elapsedRealtime();
-            out.writeByte(IDLE);
+            out.writeByte(skip<0?IDLE:SKIPPING);
             mask=in.readUnsignedByte();
             SystemClock.sleep(350);
         }

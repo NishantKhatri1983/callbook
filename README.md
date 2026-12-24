@@ -46,6 +46,16 @@ adb shell sh /data/local/tmp/callbook-start.sh
 
 Open **Callbook → Settings**, select the calling apps, allow notifications and choose **Arm recorder**. Check for **Armed**. If the app reports **Audio access offline**, restore access from an authorized Android shell with `sh /data/local/tmp/callbook-start.sh`. An ordinary terminal app does not have the required privileges.
 
+### Listener recovery
+
+While armed, Callbook tries to resume the visible listener when the phone audio process reconnects or the library reopens. **Disarm** clears the request. After using Android’s Stop control, open Callbook and arm it again. Notifications for **Recorder & live timer** must stay enabled.
+
+- **Reconnecting audio** means call detection is temporarily unavailable. The phone-side launcher retries unexpected audio process exits after 2, 4, 8 and 16 seconds. A minute of stable operation resets the retry limit.
+- **Audio access offline** means the interruption has lasted about 15 seconds or more. Callbook posts a warning on the **Recorded calls** channel and keeps checking. When audio access returns, the warning clears automatically.
+- If the warning persists, use **Restore audio access → Copy command** in the library and run it in an authorized Android shell on the phone. The command uses the launcher packaged in the installed APK. Check for **Armed**.
+
+The launcher is bound to the APK used for activation. An older running engine does not gain these retries by installing an update. Start a fresh session after updating, for example by rebooting and activating again. If Android ends the whole shell session or the phone restarts, the app cannot restore that authorization on its own. A break in audio access can cause a missed or split recording. Missing audio cannot be recovered.
+
 Tap **Stop recording** to skip the rest of a call or **Disarm** to stop monitoring. Voice playback can include ringback and may begin before a call is answered. After playback ends, wait for the saved notification.
 
 ## Optional AI features

@@ -31,6 +31,53 @@ public class Check extends Instrumentation {
         }
         check(true,"Share restrictions");
     }
+    void await(java.util.function.BooleanSupplier condition,int seconds,String name){
+        long end=SystemClock.uptimeMillis()+seconds*1000L;
+        while(!condition.getAsBoolean()&&SystemClock.uptimeMillis()<end)SystemClock.sleep(100);
+        check(condition.getAsBoolean(),name);
+    }
+    boolean alert(Context c){
+        for(android.service.notification.StatusBarNotification item:c.getSystemService(NotificationManager.class).getActiveNotifications())
+            if(item.getId()==Recovery.ALERT)return true;
+        return false;
+    }
+    void recovery(Context c){
+        IBinder original=Link.recorder;
+        check(original!=null&&original.isBinderAlive(),"Audio link for recovery test");
+        check(!Watch.prefs(c).getBoolean("requested",false)&&!Watch.prefs(c).getBoolean("live",false),"Fresh test profile");
+        Intent service=new Intent(c,Watch.class);
+        try{
+            Link.recorder=null;
+            c.startForegroundService(new Intent(service).setAction("arm"));
+            await(()->Watch.status.equals("Reconnecting audio"),5,"Retry while missing");
+            await(()->alert(c)&&Watch.status.equals("Audio access offline"),20,"Offline warning");
+            synchronized(Link.life){Link.recorder=original;Link.life.notifyAll();}
+            await(()->Watch.status.equals("Armed")&&!alert(c),8,"Automatic reconnect and clear warning");
+            runOnMainSync(()->{
+                for(String action:new String[]{"mute","stop"})
+                    check(Watch.self.onStartCommand(new Intent(service).setAction(action),0,1)==Service.START_STICKY,"Sticky after "+action);
+            });
+            Watch.guard(c,1,false,true);
+            c.stopService(service);
+            await(()->Watch.self==null,4,"Service interrupted");
+            runOnMainSync(()->Recovery.restore(c));
+            await(()->Watch.status.equals("Armed"),8,"Previously armed listener recovered");
+            check(Watch.answer(c,1)==2&&Watch.answer(c,0)==1,"Mute survives reconnect for this source");
+            Watch.guard(c,1,true,false);
+            check(Watch.answer(c,1)==0,"Stop suppresses capture on reconnect");
+            await(()->Watch.answer(c,1)==1,12,"Idle clears call controls");
+            c.startService(new Intent(service).setAction("off"));
+            await(()->Watch.self==null&&!Recovery.requested(c),4,"Disarm persisted");
+            runOnMainSync(()->Recovery.restore(c));
+            SystemClock.sleep(1000);
+            check(Watch.self==null,"Disarm blocks recovery");
+        }finally{
+            Link.recorder=original;
+            Recovery.disarm(c);
+            Watch.guard(c,0,false,false);
+            c.stopService(service);
+        }
+    }
     public void onStart(){
         Context c=getTargetContext();
         try{
@@ -50,6 +97,7 @@ public class Check extends Instrumentation {
                 finish(-1,report);return;
             }
             for(int i=0;i<40&&(Link.recorder==null||!Link.recorder.isBinderAlive());i++)SystemClock.sleep(250);
+            if(args.containsKey("recovery")){recovery(c);finish(-1,report);return;}
             try(ParcelFileDescriptor fd=Link.connect()){
                 DataOutputStream out=new DataOutputStream(new FileOutputStream(fd.getFileDescriptor()));
                 DataInputStream in=new DataInputStream(new FileInputStream(fd.getFileDescriptor()));
