@@ -41,6 +41,48 @@ public class Check extends Instrumentation {
             if(item.getId()==Recovery.ALERT)return true;
         return false;
     }
+    // Only run this fixture in a separate test package whose engine targets its own UID.
+    void playbackEvents(Context c)throws Exception{
+        check(Engine.APPS[0].equals(c.getPackageName()),"Isolated event fixture");
+        try(ParcelFileDescriptor fd=Link.connect()){
+            DataInputStream in=new DataInputStream(new FileInputStream(fd.getFileDescriptor()));
+            DataOutputStream out=new DataOutputStream(new FileOutputStream(fd.getFileDescriptor()));
+            out.writeByte(1|Engine.TELEMETRY);
+            check(in.readUnsignedByte()==Engine.READY,"Extended handshake");
+            int info=in.readUnsignedByte();
+            check((info&Engine.EVENTS)!=0,"Playback callback registered");
+            check((info&Engine.SUPERVISED)!=0,"Parent verified");
+            check((in.readUnsignedByte()&15)==Engine.IDLE,"Idle before stream");
+            long idle=SystemClock.uptimeMillis();
+            out.writeByte(1);
+            check((in.readUnsignedByte()&15)==Engine.IDLE,"Idle heartbeat");
+            idle=SystemClock.uptimeMillis()-idle;
+            report.putLong("idleMs",idle);
+            check(idle>=Engine.IDLE_MS-100,"Low frequency fallback");
+            AudioTrack track=new AudioTrack.Builder()
+                .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                .setAudioFormat(new AudioFormat.Builder().setSampleRate(16000).setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+                .setBufferSizeInBytes(96000).build();
+            try{
+                track.write(new byte[96000],0,96000,AudioTrack.WRITE_NON_BLOCKING);
+                out.writeByte(1);
+                SystemClock.sleep(200);
+                long t=SystemClock.uptimeMillis();
+                track.play();
+                int op;
+                while(((op=in.readUnsignedByte())&15)==Engine.IDLE)out.writeByte(1);
+                long latency=SystemClock.uptimeMillis()-t;
+                report.putLong("detectionMs",latency);
+                check(op==Engine.START&&in.readUnsignedByte()==0,"Voice playback detected");
+                out.writeByte(0); // Decline capture. This test never opens the microphone.
+                check((in.readUnsignedByte()&15)==Engine.SKIPPING,"Declined capture");
+                out.writeByte(0);
+                check(latency<1500,"Detected before fallback");
+            }finally{track.release();}
+        }
+    }
     void recovery(Context c){
         IBinder original=Link.recorder;
         check(original!=null&&original.isBinderAlive(),"Audio link for recovery test");
@@ -50,9 +92,15 @@ public class Check extends Instrumentation {
             Link.recorder=null;
             c.startForegroundService(new Intent(service).setAction("arm"));
             await(()->Watch.status.equals("Reconnecting audio"),5,"Retry while missing");
+            check(HealthJob.pending(c),"Watchdog scheduled");
+            check(Health.state(c).equals("Recovering"),"Recovery tile");
             await(()->alert(c)&&Watch.status.equals("Audio access offline"),20,"Offline warning");
+            check(Health.state(c).equals("Offline"),"Offline tile");
             synchronized(Link.life){Link.recorder=original;Link.life.notifyAll();}
             await(()->Watch.status.equals("Armed")&&!alert(c),8,"Automatic reconnect and clear warning");
+            check(Health.state(c).equals("Armed")&&RecorderTile.active(Health.state(c)),"Armed tile");
+            check(Health.data(c).getInt("recoveries",0)>0&&Health.data(c).getLong("total",0)>=14000,"Downtime recorded");
+            check(Health.details(c).contains("Playback events")&&Health.supervisor(Watch.self).equals("Connected"),"Engine telemetry");
             runOnMainSync(()->{
                 for(String action:new String[]{"mute","stop"})
                     check(Watch.self.onStartCommand(new Intent(service).setAction(action),0,1)==Service.START_STICKY,"Sticky after "+action);
@@ -60,17 +108,29 @@ public class Check extends Instrumentation {
             Watch.guard(c,1,false,true);
             c.stopService(service);
             await(()->Watch.self==null,4,"Service interrupted");
-            runOnMainSync(()->Recovery.restore(c));
+            runOnMainSync(()->HealthJob.check(c,true));
+            check(Health.data(c).getLong("job",0)>0,"Scheduled check recorded");
             await(()->Watch.status.equals("Armed"),8,"Previously armed listener recovered");
             check(Watch.answer(c,1)==2&&Watch.answer(c,0)==1,"Mute survives reconnect for this source");
             Watch.guard(c,1,true,false);
             check(Watch.answer(c,1)==0,"Stop suppresses capture on reconnect");
             await(()->Watch.answer(c,1)==1,12,"Idle clears call controls");
+            Watch w=Watch.self;
+            w.supported=1;
+            check(Health.state(c).equals("Limited"),"Partial access tile");
+            w.supported=3;
+            Watch.beat=SystemClock.uptimeMillis()-12000;
+            check(Health.state(c).equals("Offline"),"Stale heartbeat hidden");
+            runOnMainSync(()->HealthJob.check(c,true));
+            await(()->Watch.beat>SystemClock.uptimeMillis()-5000&&Health.state(c).equals("Armed")&&!alert(c),10,"Stalled socket recovered");
             c.startService(new Intent(service).setAction("off"));
             await(()->Watch.self==null&&!Recovery.requested(c),4,"Disarm persisted");
             runOnMainSync(()->Recovery.restore(c));
             SystemClock.sleep(1000);
             check(Watch.self==null,"Disarm blocks recovery");
+            check(!HealthJob.pending(c)&&Health.state(c).equals("Disarmed"),"Disarm cancels watchdog");
+            for(int j=0;j<15;j++)Health.event(c,System.currentTimeMillis(),"Sample "+j);
+            check(Health.data(c).getString("events","").split("\\n").length==12,"History bounded");
         }finally{
             Link.recorder=original;
             Recovery.disarm(c);
@@ -97,6 +157,7 @@ public class Check extends Instrumentation {
                 finish(-1,report);return;
             }
             for(int i=0;i<40&&(Link.recorder==null||!Link.recorder.isBinderAlive());i++)SystemClock.sleep(250);
+            if(args.containsKey("events")){playbackEvents(c);finish(-1,report);return;}
             if(args.containsKey("recovery")){recovery(c);finish(-1,report);return;}
             try(ParcelFileDescriptor fd=Link.connect()){
                 DataOutputStream out=new DataOutputStream(new FileOutputStream(fd.getFileDescriptor()));
@@ -137,6 +198,7 @@ public class Check extends Instrumentation {
                     c.startForegroundService(new Intent(c,Watch.class).setAction("arm"));
                     SystemClock.sleep(2000);sample=Watch.current;
                     check(sample!=null,"Recording state");
+                    check(Health.state(c).equals("Recording"),"Recording tile");
                     NotificationManager nm=c.getSystemService(NotificationManager.class);
                     Notification timer=null;
                     for(android.service.notification.StatusBarNotification item:nm.getActiveNotifications())if(item.getId()==1)timer=item.getNotification();
@@ -150,6 +212,7 @@ public class Check extends Instrumentation {
                     check(saved,"Saved notification");
                 }finally{
                     c.stopService(new Intent(c,Watch.class));SystemClock.sleep(400);
+                    if(!requested)Recovery.disarm(c);
                     Link.recorder=orig;
                     Watch.prefs(c).edit().putBoolean("requested",requested).commit();
                     if(sample!=null){

@@ -14,6 +14,39 @@ public final class Engine {
     static final String[] APPS = {"com.microsoft.teams","com.whatsapp"};
     static final String[] LABEL = {"Teams","WhatsApp"};
     static final int IDLE=0, START=1, BLOCK=2, END=3, FAIL=4, GAP=5, READY=6, SKIPPING=7;
+    // Only a client requesting telemetry gets extended READY and idle packets.
+    static final int TELEMETRY=128, EVENTS=16, SUPERVISED=32, MODERN=64;
+    static final int IDLE_MS=2500;
+    static int capabilities(boolean events){
+        String parent=System.getenv("CALLBOOK_PARENT"),apk=System.getenv("CLASSPATH");
+        boolean supervised=String.valueOf(android.system.Os.getppid()).equals(parent)&&apk!=null&&new File(apk).isFile();
+        return MODERN|(events?EVENTS:0)|(supervised?SUPERVISED:0);
+    }
+    static final class Changes extends AudioManager.AudioPlaybackCallback implements AutoCloseable {
+        final android.os.HandlerThread thread=new android.os.HandlerThread("PlaybackChanges");
+        boolean registered,changed;
+        Changes(){
+            thread.start();
+            try{
+                audio.registerAudioPlaybackCallback(this,new android.os.Handler(thread.getLooper()));
+                registered=true;
+            }catch(RuntimeException unavailable){thread.quitSafely();}
+        }
+        public synchronized void onPlaybackConfigChanged(List<AudioPlaybackConfiguration> ignored){
+            changed=true;
+            notifyAll();
+        }
+        synchronized void awaitChange()throws InterruptedException{
+            // Latch changes during detect and the socket exchange. Recheck if a callback was lost.
+            if(!changed)wait(registered?IDLE_MS:350);
+            changed=false;
+        }
+        public void close(){
+            try{if(registered)audio.unregisterAudioPlaybackCallback(this);}
+            catch(RuntimeException ignored){}
+            finally{thread.quitSafely();}
+        }
+    }
     static int uid(String name) throws Exception {
         Process proc = new ProcessBuilder("pm","list","packages","--user","0","-U",name).start();
         try(BufferedReader r = new BufferedReader(new InputStreamReader(proc.getInputStream()))){
@@ -106,13 +139,21 @@ public final class Engine {
         }catch(Exception ex){System.out.println("Session ended "+ex);}
     }
     static void serve(DataInputStream in, DataOutputStream out)throws Exception{
-        int mask=in.readUnsignedByte();
+        int request=in.readUnsignedByte();
+        boolean extended=(request&TELEMETRY)!=0;
+        int mask=request&3;
+        try(Changes changes=new Changes()){
+            serve(in,out,mask,extended,changes);
+        }
+    }
+    static void serve(DataInputStream in,DataOutputStream out,int mask,boolean extended,Changes changes)throws Exception{
         int supported=(ids[0]>=10000?1:0)|(ids[1]>=10000?2:0);
-        out.writeByte(READY);out.writeByte(supported);
+        // A live socket alone does not prove that playback queries still work.
+        int id=detect(mask);
+        out.writeByte(READY);out.writeByte(supported|(extended?capabilities(changes.registered):0));
         int skip=-1;
         long skippedAt=0;
         while(mask!=0){
-            int id=detect(mask);
             if(id<0){
                 if(SystemClock.elapsedRealtime()-skippedAt>GRACE)skip=-1;
             }else if(id!=skip){
@@ -125,9 +166,11 @@ public final class Engine {
                 if(answer!=0)out.writeByte(END);
                 skip=stopped?id:-1;skippedAt=SystemClock.elapsedRealtime();
             }else skippedAt=SystemClock.elapsedRealtime();
-            out.writeByte(skip<0?IDLE:SKIPPING);
-            mask=in.readUnsignedByte();
-            SystemClock.sleep(350);
+            out.writeByte((skip<0?IDLE:SKIPPING)|(extended?capabilities(changes.registered):0));
+            int next=in.readUnsignedByte()&3;
+            if(next!=0&&mask==next)changes.awaitChange();
+            mask=next;
+            if(mask!=0)id=detect(mask);
         }
     }
     // Each side has independent buffering. Remote audio drives the timeline.

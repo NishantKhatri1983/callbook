@@ -26,7 +26,7 @@ nohup setsid sh -c '
     delay=2
     while [ -f "$CLASSPATH" ]; do
         read -r before rest </proc/uptime
-        app_process /system/bin "$1" 9<&- && exit 0
+        CALLBOOK_PARENT=$$ app_process /system/bin "$1" 9<&- && exit 0
         read -r after rest </proc/uptime
         if [ $((${after%.*} - ${before%.*})) -ge 60 ]; then delay=2; fi
         [ "$delay" -le 16 ] || exit 1

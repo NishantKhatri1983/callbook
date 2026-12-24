@@ -26,7 +26,8 @@ public class Home extends Activity {
     int screen,filter,tab,revision;
     File selected,export;
     MediaPlayer mp;
-    TextView elapsed,play,status,detail;
+    TextView elapsed,play,status,detail,healthState,healthSummary,history;
+    long nextHealth;
     Wave wave;
     float speed=1f;
     String last="",edition="";
@@ -83,6 +84,7 @@ public class Home extends Activity {
     }
     public void onNewIntent(Intent i){super.onNewIntent(i);accept(i);}
     void accept(Intent i){
+        if("health".equals(i.getAction())){go(3);return;}
         String s=i.getStringExtra("call");
         if(s!=null&&s.matches("[0-9]+-[012]")){selected=new File(Store.root(this),s);if(selected.exists()){go(1);return;}}
         go(0);
@@ -95,6 +97,7 @@ public class Home extends Activity {
         public void run(){
             if(!screenOn)return;
             String now=Watch.health();
+            if(screen==3&&SystemClock.uptimeMillis()>=nextHealth)refreshHealth();
             if(screen==0&&(!now.equals(last)||revision!=Store.version)||screen==1&&revision!=Store.version)render();
             if(status!=null&&Watch.current!=null)status.setText("●  "+Watch.route+"   "+Store.time((System.currentTimeMillis()-Watch.start)/1000));
             if(mp!=null&&elapsed!=null){
@@ -113,10 +116,10 @@ public class Home extends Activity {
             ImageView icon=new ImageView(this);icon.setImageResource(R.drawable.logo);icon.setClipToOutline(true);icon.setBackground(bg(CARD,13));add(bar,icon,dp(38),dp(38),0);
             label(bar,"Callbook",22,WHITE,true);
             TextView settings=btn(bar,"Settings",WHITE,()->go(2));settings.getLayoutParams().width=dp(88);((LinearLayout.LayoutParams)settings.getLayoutParams()).weight=0;
-        }else{TextView back=btn(bar,"‹  Library",WHITE,()->go(0));label(bar,screen==1?"   Call details":"   Settings",17,WHITE,true);}
+        }else{TextView back=btn(bar,"‹  Library",WHITE,()->go(0));label(bar,screen==1?"   Call details":screen==3?"   Recorder health":"   Settings",17,WHITE,true);}
         scroll=new ScrollView(this);page.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         box=panel(false);box.setGravity(Gravity.TOP);box.setPadding(dp(18),0,dp(18),dp(44));scroll.addView(box);
-        if(screen==0)library();else if(screen==1)player();else settings();
+        if(screen==0)library();else if(screen==1)player();else if(screen==3)healthPage();else settings();
         scroll.post(()->scroll.scrollTo(0,y));
     }
     void arm(){
@@ -512,6 +515,7 @@ public class Home extends Activity {
         section("RECORDING");
         LinearLayout l=card();toggle(l,"teams","Microsoft Teams",true);toggle(l,"wa","WhatsApp",true);toggle(l,"mic","Include my microphone",true);
         hint(l,"Headphones can stay connected. Callbook mic access is independent of the calling app’s mute button. Consent is required.");
+        btn(l,"Recorder health",MINT,()->go(3));
         btn(l,"Audio access & recovery",WHITE,this::help);
         if(Build.VERSION.SDK_INT>=36){
             boolean allowed=getSystemService(NotificationManager.class).canPostPromotedNotifications();
@@ -578,9 +582,70 @@ public class Home extends Activity {
         l=card();hint(l,"Private on-device storage • AAC stereo • 64 kbps. Audio stays here until you delete or export it.");
         btn(l,"Recover interrupted audio",WHITE,()->{if(Watch.current==null){Store.recover(getApplicationContext());toast("Checking saved audio");}});
     }
+    void refreshHealth(){
+        nextHealth=SystemClock.uptimeMillis()+2500;
+        String state=Health.state(this);
+        healthState.setText(state);
+        healthState.setTextColor(RecorderTile.active(state)?MINT:state.equals("Disarmed")?DIM:RED);
+        healthSummary.setText(Health.details(this));
+        history.setText(Health.data(this).getString("events","No events yet"));
+    }
+    void healthPage(){
+        LinearLayout top=card();
+        healthState=label(top,"",25,MINT,true);
+        hint(top,"Last response shows when the phone audio engine last contacted Callbook. Android may defer the 15-minute health job while asleep.");
+        LinearLayout actions=row(top);
+        btn(actions,"Check now",MINT,()->{
+            HealthJob.check(this,false);
+            refreshHealth();
+            toast("Recorder check • "+Health.state(this));
+        });
+        btn(actions,"Add tile",WHITE,this::addTile);
+        btn(top,"Audio access & recovery",WHITE,this::help);
+        if(!p.getBoolean("requested",false))btn(top,"Arm recorder",MINT,()->{go(0);arm();});
+        section("MONITORING");
+        LinearLayout info=card();
+        healthSummary=label(info,"",14,WHITE,false);
+        healthSummary.setLineSpacing(dp(5),1);
+        hint(info,"Downtime is estimated from observed interruptions. Phone battery shows the device charge. See Android app info for battery usage.");
+        btn(info,"Android app info",WHITE,()->{
+            try{startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName())));}
+            catch(ActivityNotFoundException missing){toast("Open Callbook in Android app settings");}
+        });
+        section("RECENT EVENTS");
+        LinearLayout events=card();
+        history=label(events,"",14,WHITE,false);
+        history.setLineSpacing(dp(5),1);
+        hint(events,"Last 12 events on this phone. No call content or contact details.");
+        btn(events,"Clear history",WHITE,()->{
+            Health.data(this).edit().remove("events").remove("reason").remove("lastLoss")
+                .remove("recoveries").remove("total").apply();
+            refreshHealth();
+        });
+        refreshHealth();
+    }
+    void addTile(){
+        String manual="Open Quick Settings, tap Edit and add Callbook.";
+        try{
+            android.app.StatusBarManager manager=getSystemService(android.app.StatusBarManager.class);
+            manager.requestAddTileService(new ComponentName(this,RecorderTile.class),"Callbook",
+                Icon.createWithResource(this,R.drawable.wave),getMainExecutor(),result->{
+                    if(result==android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED)toast("Callbook tile added");
+                    else if(result==android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED)toast("Callbook tile already added");
+                    else toast(manual);
+                });
+        }catch(RuntimeException ex){toast(manual);}
+    }
     void help(){
         String cmd="unzip -p \"$(pm path --user 0 local.teamsnote | head -1 | cut -d: -f2)\" activate.sh | sh";
-        new AlertDialog.Builder(this).setTitle("Phone audio access").setMessage("Callbook needs an authorized Android shell on this phone. Run the command below after reboot or if audio access stays offline. It starts the audio process and retries unexpected exits while the shell session survives.\n\nIf already armed, Callbook reconnects automatically. Otherwise choose Arm recorder. Check for Armed before relying on it.\n\n"+cmd)
-        .setPositiveButton("Copy command",(d,w)->getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Callbook",cmd))).setNegativeButton("Close",null).show();
+        Runnable copy=()->getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Callbook",cmd));
+        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("Phone audio access").setMessage("Callbook needs an authorized Android shell on this phone. Run the command below after reboot or if audio access stays offline. It starts the audio process and retries unexpected exits while the shell session survives.\n\nIf already armed, Callbook reconnects automatically. Otherwise choose Arm recorder. Check for Armed before relying on it.\n\n"+cmd)
+        .setPositiveButton("Copy command",(d,w)->copy.run()).setNegativeButton("Close",null);
+        Intent shell=getPackageManager().getLaunchIntentForPackage("app.ladb.connect");
+        if(shell!=null)dialog.setNeutralButton("Copy & open LADB",(d,w)->{
+            copy.run();
+            try{startActivity(shell);}catch(ActivityNotFoundException missing){toast("Command copied. Open your authorized Android shell.");}
+        });
+        dialog.show();
     }
 }

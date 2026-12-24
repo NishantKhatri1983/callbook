@@ -29,12 +29,20 @@ public class Watch extends Service {
         if(p.getInt("guardSource",-1)==id)return p.getBoolean("guardStop",false)?0:2;
         return p.getBoolean("mic",true)?1:2;
     }
-    volatile boolean running;
+    volatile boolean running,online;
+    volatile int supported,features;
+    volatile long lastResponse;
+    final long since=SystemClock.elapsedRealtime();
+    String ready(){
+        int selected=mask();
+        if((selected&supported)==0)return "No selected app accessible";
+        return (selected&supported)==selected?"Armed":"Only one app accessible";
+    }
     volatile ParcelFileDescriptor socket;
     PowerManager.WakeLock lock;
     static SharedPreferences prefs(Context c){return c.getSharedPreferences("callbook",0);}
     static String health(){
-        if(self!=null&&SystemClock.uptimeMillis()-beat>9000)return "Recorder unavailable";
+        if(Health.stale(self))return "Recorder unavailable";
         return status;
     }
     static void channels(Context c){
@@ -109,6 +117,8 @@ public class Watch extends Service {
         running=true;self=this;
         if(manual||!prefs(this).contains("armedAt"))
             prefs(this).edit().putBoolean("requested",true).putLong("armedAt",System.currentTimeMillis()).commit();
+        Health.started(this,manual);
+        HealthJob.schedule(this);
         new Thread(this::loop,"CallbookMonitor").start();
         return START_STICKY;
     }
@@ -120,6 +130,9 @@ public class Watch extends Service {
     synchronized void disconnect(){
         running=false;
         synchronized(Link.life){Link.life.notifyAll();}
+        resetSocket();
+    }
+    void resetSocket(){
         ParcelFileDescriptor s=socket;
         if(s!=null){
             try{android.system.Os.shutdown(s.getFileDescriptor(),android.system.OsConstants.SHUT_RDWR);}catch(Exception ignored){}
@@ -134,12 +147,14 @@ public class Watch extends Service {
         return (prefs(this).getBoolean("teams",true)?1:0)|(prefs(this).getBoolean("wa",true)?2:0);
     }
     long offlineSince=-1;
-    boolean warned;
+    volatile boolean warned;
     synchronized void disconnected(){
         if(!running||self!=this)return;
         long now=SystemClock.uptimeMillis();
         if(offlineSince<0){
             offlineSince=now;
+            online=false;
+            Health.lost(this,System.currentTimeMillis(),Health.connected()?"Audio connection interrupted":"Audio engine unavailable");
             update("Reconnecting audio");
         }else if(!warned&&now-offlineSince>=15000){
             warned=true;
@@ -149,6 +164,7 @@ public class Watch extends Service {
     }
     void loop(){
         while(running){
+            IBinder before=Link.recorder;
             try{
                 if(!allowed()){off();break;}
                 connect();
@@ -158,7 +174,7 @@ public class Watch extends Service {
                 disconnected();
                 synchronized(Link.life){
                     beat=SystemClock.uptimeMillis();
-                    try{if(running)Link.life.wait(warned?5000:1500);}
+                    try{if(running&&before==Link.recorder)Link.life.wait(warned?(Health.connected()?5000:60000):1500);}
                     catch(InterruptedException ignored){}
                 }
             }
@@ -173,21 +189,35 @@ public class Watch extends Service {
             // Receive timeout is configured before transfer by the descriptor owner.
             DataOutputStream out=new DataOutputStream(new FileOutputStream(s.getFileDescriptor()));
             DataInputStream in=new DataInputStream(new FileInputStream(s.getFileDescriptor()));
-            out.writeByte(mask());
+            out.writeByte(mask()|Engine.TELEMETRY);
             byte[] pcm=new byte[6400];long checked=0,idleSince=-1;
             while(running){
-                int op=in.readUnsignedByte();if(!running)return;beat=SystemClock.uptimeMillis();
+                int packet=in.readUnsignedByte();if(!running)return;
+                int op=packet&15;
+                beat=SystemClock.uptimeMillis();
+                lastResponse=System.currentTimeMillis();
                 if(beat-checked>1000){
                     checked=beat;
                     if(!allowed()){off();return;}
                 }
                 if(op==Engine.READY){
-                    int supported=in.readUnsignedByte();
+                    int info=in.readUnsignedByte();
+                    supported=info&3;
+                    features=info&~3;
                     if((mask()&supported)==0)throw new IOException("No supported apps");
-                    offlineSince=-1;warned=false;
+                    offlineSince=-1;warned=false;online=true;
+                    Health.finishGap(this,true);
                     Recovery.clear(this);
-                    update((mask()&supported)==mask()?"Armed":"Only one app accessible");
+                    update(ready());
                 }else if(op==Engine.IDLE||op==Engine.SKIPPING){
+                    int previous=features;
+                    features=packet&~15;
+                    if((previous&Engine.SUPERVISED)!=0&&(features&Engine.SUPERVISED)==0){
+                        Health.event(this,lastResponse,"Audio supervisor lost");
+                        Recovery.alert(this,"Audio recovery unavailable","Start a fresh phone audio session to restore automatic recovery.");
+                    }
+                    String state=ready();
+                    if(!state.equals(status))update(state);
                     if(op==Engine.SKIPPING)idleSince=beat-Engine.GRACE;
                     else if(prefs(this).contains("guardSource")){
                         if(idleSince<0)idleSince=beat;
@@ -220,7 +250,7 @@ public class Watch extends Service {
                 }else if(op==Engine.END){
                     closeSession(session,false);session=null;
                     if(!skip&&prefs(this).getInt("guardSource",-1)==source)guard(this,source,false,false);
-                    update("Armed");
+                    update(ready());
                 }else if(op==Engine.FAIL){
                     String err=in.readUTF();notice(this,null,"Capture unsuccessful",err);throw new IOException(err);
                 }else throw new IOException("Unexpected recorder state");

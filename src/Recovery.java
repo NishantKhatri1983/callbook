@@ -31,6 +31,8 @@ final class Recovery {
     }
     static void disarm(Context c){
         Watch.prefs(c).edit().putBoolean("requested",false).remove("armedAt").commit();
+        HealthJob.cancel(c);
+        Health.stopped(c);
         clear(c);
     }
     static boolean allowed(Context c){
@@ -44,6 +46,7 @@ final class Recovery {
         if(Watch.self!=null||!requested(c))return;
         Watch.channels(c);
         if(!allowed(c)){disarm(c);return;}
+        HealthJob.schedule(c);
         try{
             c.startForegroundService(new Intent(c,Watch.class).setAction("resume"));
         }catch(IllegalStateException|SecurityException denied){

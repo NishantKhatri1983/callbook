@@ -46,13 +46,21 @@ adb shell sh /data/local/tmp/callbook-start.sh
 
 Open **Callbook → Settings**, select the calling apps, allow notifications and choose **Arm recorder**. Check for **Armed**. If the app reports **Audio access offline**, restore access from an authorized Android shell with `sh /data/local/tmp/callbook-start.sh`. An ordinary terminal app does not have the required privileges.
 
+### Recorder health and Quick Settings
+
+Open **Settings → Recorder health → Add tile** and accept the Android prompt, or add Callbook using Quick Settings → Edit. The tile checks the listener, recent audio responses and selected apps while Android is listening for updates. Tap to open diagnostics. **Armed** means the engine completed a playback query and can see all selected apps. **Limited** means some selected apps are unavailable. Neither status guarantees intelligible audio on a particular route.
+
+The health page shows the listener uptime, last engine response, supervisor status, scheduled check time, alert availability, recent interruptions, recoveries and estimated downtime. Up to 12 local events are kept without call content. Clearing history clears the counters too. Phone charge is device-wide. Use **Android app info** to inspect system battery usage. The separately authorized engine may be accounted for under the shell user.
+
+While armed, the engine listens for playback changes and checks again after 2.5 seconds of inactivity. If callback registration fails it uses 350 ms polling. These waits do not hold an idle wake lock. A separate Android job requests a check every 15 minutes without a network requirement. Android can delay jobs. **Check now** runs the same checks on demand. The job can restore a missing listener when Android permits it, reset a stalled socket or warn about a lost session. Disarming cancels it.
+
 ### Listener recovery
 
 While armed, Callbook tries to resume the visible listener when the phone audio process reconnects or the library reopens. **Disarm** clears the request. After using Android’s Stop control, open Callbook and arm it again. Notifications for **Recorder & live timer** must stay enabled.
 
 - **Reconnecting audio** means call detection is temporarily unavailable. The phone-side launcher retries unexpected audio process exits after 2, 4, 8 and 16 seconds. A minute of stable operation resets the retry limit.
 - **Audio access offline** means the interruption has lasted about 15 seconds or more. Callbook posts a warning on the **Recorded calls** channel and keeps checking. When audio access returns, the warning clears automatically.
-- If the warning persists, use **Restore audio access → Copy command** in the library and run it in an authorized Android shell on the phone. The command uses the launcher packaged in the installed APK. Check for **Armed**.
+- If the warning persists, use **Restore audio access → Copy command** in the library and run it in an authorized Android shell on the phone. The command uses the launcher packaged in the installed APK. If LADB is installed, **Copy & open LADB** copies the command and opens the app. Review, paste and run it there yourself. Check for **Armed**.
 
 The launcher is bound to the APK used for activation. An older running engine does not gain these retries by installing an update. Start a fresh session after updating, for example by rebooting and activating again. If Android ends the whole shell session or the phone restarts, the app cannot restore that authorization on its own. A break in audio access can cause a missed or split recording. Missing audio cannot be recovered.
 

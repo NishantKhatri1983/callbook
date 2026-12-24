@@ -54,3 +54,11 @@ The instrumentation harness checks a generated M4A, its display name, size, MIME
 On a fresh, idle test profile with notifications granted, both apps accessible and no live uploads, activate the bundled launcher and run `adb shell am instrument -w -r -e recovery true local.teamsnote/.Check`. This temporarily disconnects the test service, checks the delayed warning, restores the link, checks sticky notification actions, interrupts the service, verifies mute and stop decisions, then disarms and verifies recovery stays off.
 
 On an isolated test package, also interrupt just its audio child while idle. Check for a single replacement child and automatic reconnection. Launching the activation command twice must leave only one audio process. Confirm that stopping the entire session produces an offline warning, that restarting the launcher clears it, and that Android Stop requires a fresh Arm action. Never interrupt a production call.
+
+## Playback changes and recorder health
+
+For the events test, build a disposable test package with both entries of Engine.APPS pointing to the test package itself. Keep both package and provider authorities separate from production. Start its bundled audio launcher and run the instrumentation with the extra "-e events true". The runner checks the supervisor, callback registration, idle interval and time to detect a silent voice-usage stream. It declines capture before opening a microphone. This checks delivery on the test route only.
+
+The recovery suite also exercises job registration and cancellation, stale responses, link reset, history limits, downtime and tile status. During the test, use Android JobScheduler to run job 702 on the disposable package and verify that it is gone after Disarm. The regular suite covers the recording tile state. On a device, add the tile from Recorder health and check that it opens diagnostics. Confirm the first scheduled check after an idle period.
+
+For power testing, compare equivalent unplugged periods with similar network, screen use and call activity over 24–48 hours. Include shell activity when interpreting Android power attribution. Do not infer a daily battery percentage from the fallback interval. Test real consenting calls with the screen locked and a Bluetooth headset separately.

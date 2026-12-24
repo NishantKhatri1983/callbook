@@ -1,0 +1,54 @@
+package local.teamsnote;
+
+import android.app.job.*;
+import android.content.*;
+
+/** A separate, network-free system job. Android may batch or defer it while asleep. */
+public class HealthJob extends JobService {
+    static final int ID=702;
+    static boolean pending(Context c){
+        return c.getSystemService(JobScheduler.class).getPendingJob(ID)!=null;
+    }
+    static void schedule(Context c){
+        if(pending(c))return;
+        JobInfo job=new JobInfo.Builder(ID,new ComponentName(c,HealthJob.class))
+            .setPeriodic(15*60_000L).build();
+        try{
+            if(c.getSystemService(JobScheduler.class).schedule(job)==JobScheduler.RESULT_SUCCESS)return;
+        }catch(IllegalStateException ignored){}
+        Health.event(c,System.currentTimeMillis(),"Health job could not be scheduled");
+    }
+    static void cancel(Context c){c.getSystemService(JobScheduler.class).cancel(ID);}
+    static void check(Context c,boolean scheduled){
+        if(!Watch.prefs(c).getBoolean("requested",false)){cancel(c);return;}
+        if(!Recovery.requested(c))return;
+        if(scheduled)Health.data(c).edit().putLong("job",System.currentTimeMillis()).apply();
+        Watch w=Watch.self;
+        if(w==null){
+            if(!Health.connected()){
+                Health.lost(c,System.currentTimeMillis(),"Listener and audio engine unavailable");
+                Recovery.alert(c,"Callbook is offline","Open Callbook to restore phone audio access.");
+            }else Recovery.restore(c);
+            return;
+        }
+        if(!w.running)return;
+        if(!w.allowed()){w.off();return;}
+        if(Health.stale(w)){
+            Health.lost(c,System.currentTimeMillis(),"Audio connection stalled");
+            w.resetSocket();
+            Recovery.alert(c,"Checking audio access","The recorder stopped responding. Callbook is reconnecting.");
+        }else if(!w.online||!Health.connected()){
+            synchronized(Link.life){Link.life.notifyAll();}
+            if(w.warned)Recovery.alert(c,"Callbook is offline","Open Callbook to restore phone audio access.");
+        }else if((w.supported&w.mask())!=w.mask()){
+            Recovery.alert(c,"Check calling apps","Some selected apps are inaccessible. Check your recorder settings.");
+        }else if((w.features&Engine.SUPERVISED)==0){
+            Recovery.alert(c,"Audio recovery unavailable","The listener is running. Start a fresh phone audio session to restore automatic recovery.");
+        }
+    }
+    public boolean onStartJob(JobParameters params){
+        check(this,true);
+        return false;
+    }
+    public boolean onStopJob(JobParameters params){return false;}
+}
