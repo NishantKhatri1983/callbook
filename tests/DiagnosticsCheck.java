@@ -1,0 +1,51 @@
+package local.teamsnote;
+
+import local.teamsnote.Diagnostics.Event;
+
+/** No Android dependencies. Exercise the same codec and clock policy as the release. */
+public class DiagnosticsCheck {
+    static int passed;
+    static void check(boolean ok,String name){
+        if(!ok)throw new AssertionError(name);
+        passed++;
+    }
+    public static void main(String[] args){
+        check(Diagnostics.debug("1")==Event.DEBUG_ON,"debug on");
+        check(Diagnostics.debug("0")==Event.DEBUG_OFF,"debug off");
+        check(Diagnostics.debug(null)==Event.DEBUG_UNKNOWN,"hidden setting");
+        check(Diagnostics.debug("unexpected")==Event.DEBUG_UNKNOWN,"invalid setting");
+        check(Diagnostics.route(false,true)==Event.CELL,"mobile data");
+        check(Diagnostics.route(true,false)==Event.WIFI,"Wi-Fi");
+        check(Diagnostics.route(false,false)==Event.OTHER,"unknown transport");
+        check(Diagnostics.loss(true,false)==Event.ENGINE_STOPPED,"lost engine");
+        check(Diagnostics.loss(false,false)==Event.OFFLINE,"startup offline");
+        check(Diagnostics.loss(true,true)==Event.INTERRUPTED,"socket only");
+        check(Diagnostics.elapsed(2000,1000,100,2600,true)==2500,"clock change");
+        check(Diagnostics.elapsed(1000,4000,100,2600,false)==3000,"reboot");
+        check(Diagnostics.elapsed(2000,1000,300,50,false)==0,"no negative downtime");
+        check(Diagnostics.elapsed(1000,3500,-1,4000,true)==2500,"old version gap");
+        check(Diagnostics.duration(125).equals("<1s"),"brief interruption");
+        String log="";
+        long time=1800000000000L;
+        for(Event e:new Event[]{Event.WIFI_DOWN,Event.CELL,Event.DEBUG_OFF,Event.ENGINE_STOPPED,
+                Event.RETRY,Event.SENT,Event.DISABLED,Event.WIFI_UP,Event.DEBUG_ON,Event.RETRY,
+                Event.SENT,Event.LAUNCHED,Event.READY,Event.RESTORED,Event.VERIFIED})
+            log=Diagnostics.add(log,time+=1000,e,e==Event.RESTORED?10000:0);
+        String report=Diagnostics.report(log,true,true,true,1,10000,0,Event.WIFI_UP,Event.DEBUG_ON);
+        check(report.contains("gap 0h 0m 10s"),"per-incident duration");
+        check(report.contains("Observed downtime: 0h 0m 10s"),"closed total");
+        check(report.indexOf(Event.READY.label)<report.indexOf(Event.LAUNCHED.label),"newest first");
+        check(report.indexOf(Event.RETRY.label)!=report.lastIndexOf(Event.RETRY.label),"retries preserved");
+        check(Diagnostics.render(log,3).split("\n").length==3,"collapsed history");
+        check(Diagnostics.report("",true,false,false,2,65000,35000).contains("0h 1m 40s"),"ongoing counted");
+        check(Diagnostics.report("",false,false,false,0,0,0).contains("Disarmed"),"stopped");
+        String raw="legacy PRIVATE\n100 PRIVATE 0\n100 READY 0 PRIVATE\n100 READY PRIVATE\n100 READY -1\n100 READY 0";
+        check(Diagnostics.render(raw,120).endsWith(Event.READY.label),"valid entry retained");
+        check(!Diagnostics.report(raw,true,true,false,0,0,0).contains("PRIVATE"),"no untrusted fields");
+        for(int i=0;i<240;i++)log=Diagnostics.add(log,++time,Event.CELL,0);
+        check(log.split("\n").length==120&&log.startsWith(time+" "),"ring bound");
+        check(!Diagnostics.render(log,120).contains(Event.READY.label),"expired events removed");
+        for(Event e:Event.values())check(Diagnostics.render(Diagnostics.add("",time,e,0),1).contains(e.label),"round trip "+e);
+        System.out.println(passed+" diagnostics checks passed");
+    }
+}

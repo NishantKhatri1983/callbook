@@ -86,7 +86,7 @@ public class Check extends Instrumentation {
     void recovery(Context c){
         check(!AudioRecovery.enabled(c),"Manual provider by default");
         check(AudioRecovery.delay(1)==60000&&AudioRecovery.delay(2)==300000&&AudioRecovery.delay(20)==900000,"Bounded retries");
-        check(AudioRecovery.reason(3).contains("off")&&AudioRecovery.reason(6).contains("progress"),"Recovery status codes");
+        check(AudioRecovery.reason(3).label.contains("off")&&AudioRecovery.reason(6).label.contains("progress"),"Recovery status codes");
         IBinder original=Link.recorder;
         check(original!=null&&original.isBinderAlive(),"Audio link for recovery test");
         check(!Watch.prefs(c).getBoolean("requested",false)&&!Watch.prefs(c).getBoolean("live",false),"Fresh test profile");
@@ -137,8 +137,8 @@ public class Check extends Instrumentation {
             check(AudioRecovery.enabled(c)&&Watch.self==null&&!Recovery.requested(c),"Provider cannot rearm after Disarm");
             runOnMainSync(()->AudioRecovery.configure(c,false));
             check(!AudioRecovery.enabled(c),"Manual provider revokes access");
-            for(int j=0;j<15;j++)Health.event(c,System.currentTimeMillis(),"Sample "+j);
-            check(Health.data(c).getString("events","").split("\\n").length==12,"History bounded");
+            for(int j=0;j<=Diagnostics.LIMIT;j++)Health.event(c,Diagnostics.Event.READY);
+            check(Health.data(c).getString("timeline","").split("\\n").length==Diagnostics.LIMIT,"History bounded");
         }finally{
             Link.recorder=original;
             Recovery.disarm(c);
@@ -146,9 +146,47 @@ public class Check extends Instrumentation {
             c.stopService(service);
         }
     }
+    void diagnostics(Context c)throws Exception{
+        if(!c.getPackageName().equals("local.callbook.diagnosticsqa"))throw new AssertionError("Use isolated diagnostics QA package");
+        Health.clearHistory(c);
+        SharedPreferences data=Health.data(c);
+        data.edit().putString("events","PRIVATE legacy").putString("reason","PRIVATE reason")
+            .putString("providerStatus","PRIVATE key").apply();
+        NetworkHistory observer=new NetworkHistory(c);
+        runOnMainSync(observer::start);
+        try{
+            waitForIdleSync();
+            String initial=data.getString("timeline","");
+            check(initial.contains(" WIFI_")&&initial.contains(" DEBUG_"),"Network and debugging baseline");
+            check(observer.snapshot()[1]!=null,"Default transport observed");
+            check(!initial.contains("PRIVATE"),"Structured history");
+        }finally{runOnMainSync(observer::stop);}
+        Health.lost(c,System.currentTimeMillis()-5000,Diagnostics.Event.ENGINE_STOPPED);
+        Health.lost(c,System.currentTimeMillis(),Diagnostics.Event.OFFLINE);
+        check(Health.ongoing(c)>=5000,"Repeated loss keeps start time");
+        Health.finishGap(c,true);
+        Health.finishGap(c,true);
+        check(data.getInt("recoveries",0)==1&&data.getLong("total",0)>=5000,"Recovery counted once");
+        String snapshot=Health.report(c);
+        check(!snapshot.contains("PRIVATE")&&snapshot.contains("Monitoring restored"),"Report excludes free text");
+        Health.event(c,Diagnostics.Event.RETRY);
+        Intent share=Home.shareReport(snapshot);
+        check(Intent.ACTION_SEND.equals(share.getAction())&&"text/plain".equals(share.getType())
+            &&share.getFlags()==0&&share.getClipData()==null&&share.getData()==null
+            &&share.getExtras().size()==2&&!share.hasExtra(Intent.EXTRA_STREAM)
+            &&snapshot.equals(share.getStringExtra(Intent.EXTRA_TEXT)),"Preview equals text-only share");
+        Health.lost(c,System.currentTimeMillis()-2000,Diagnostics.Event.OFFLINE);
+        Health.clearHistory(c);
+        check(!data.contains("timeline")&&!data.contains("events")&&!data.contains("total")
+            &&Health.ongoing(c)>=2000,"Clear retains open gap only");
+        Health.finishGap(c,false);
+        check(data.getInt("recoveries",0)==0&&!data.contains("down"),"Disarm closes gap without recovery");
+        Health.clearHistory(c);
+    }
     public void onStart(){
         Context c=getTargetContext();
         try{
+            if(args.containsKey("diagnostics")){diagnostics(c);finish(-1,report);return;}
             if(args.containsKey("qaWindow")){
                 Watch.prefs(c).edit().putLong("qaUntil",System.currentTimeMillis()+3600000L).commit();
                 finish(-1,report);return;

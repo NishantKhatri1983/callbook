@@ -66,3 +66,24 @@ For power testing, compare equivalent unplugged periods with similar network, sc
 ## Paired recovery
 
 Use matching signed releases and an authorized test phone. Verify that Manual is the default, the provider checks signatures and a narrower test package cannot request activation. With an idle phone and Automatic enabled, interrupt only the authorized test audio session and confirm a new supervisor, engine and Armed handshake. Check that no remote port was opened. Test unavailable Wi-Fi, a revoked pairing, Android Stop, Disarm and a reboot separately on a device where interruptions are permitted. Do not reboot a working phone during a call.
+
+## Diagnostics
+
+Run the portable report, clock and privacy checks from the repository root.
+
+~~~powershell
+New-Item -ItemType Directory -Force out\diag | Out-Null
+javac -encoding UTF-8 --release 11 -d out\diag src\Diagnostics.java tests\DiagnosticsCheck.java
+java -cp out\diag local.teamsnote.DiagnosticsCheck
+~~~
+
+For the separate diagnostics instrumentation, verify the disposable package name below is unused before installing. This package uses a different identity and never starts the capture engine.
+
+~~~powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\build-diagnostics.ps1
+adb install out\diagnostics-qa\out\qa\Callbook.apk
+adb shell am instrument -w -e diagnostics true local.callbook.diagnosticsqa/.Check
+adb uninstall local.callbook.diagnosticsqa
+~~~
+
+Check that each assertion passes and the instrumentation result is -1. On the signed app, inspect Recorder health while armed, confirm Wi-Fi and mobile route changes during an authorized network switch, and review a report before cancelling the chooser. Verify the history stays unchanged after Disarm while network status changes. Never send a real report as a test.

@@ -1,0 +1,100 @@
+package local.teamsnote;
+
+import android.content.Context;
+import android.database.ContentObserver;
+import android.net.*;
+import android.os.*;
+import android.provider.Settings;
+import java.util.HashSet;
+import local.teamsnote.Diagnostics.Event;
+
+/** Passive listeners scoped to one running Watch. Never request a network or change settings. */
+final class NetworkHistory {
+    private final Context app;
+    private final ConnectivityManager manager;
+    private final Handler main=new Handler(Looper.getMainLooper());
+    private final HashSet<Network> wifi=new HashSet<>();
+    private boolean active,watchingWifi,watchingDefault,watchingDebug;
+    private Network current;
+    private Event connection,route,debug;
+
+    NetworkHistory(Context context){
+        app=context.getApplicationContext();
+        manager=app.getSystemService(ConnectivityManager.class);
+    }
+    Event[] snapshot(){return new Event[]{connection,route,debug};}
+    private final ConnectivityManager.NetworkCallback wifiCallback=new ConnectivityManager.NetworkCallback(){
+        @Override public void onAvailable(Network n){wifi.add(n);updateWifi();}
+        @Override public void onLost(Network n){wifi.remove(n);updateWifi();}
+    };
+    private final ConnectivityManager.NetworkCallback defaultCallback=new ConnectivityManager.NetworkCallback(){
+        @Override public void onAvailable(Network n){current=n;}
+        @Override public void onCapabilitiesChanged(Network n,NetworkCapabilities caps){
+            if(n.equals(current))updateRoute(caps);
+        }
+        @Override public void onLost(Network n){
+            if(n.equals(current)){current=null;updateRoute(null);}
+        }
+    };
+    private final ContentObserver debugObserver=new ContentObserver(main){
+        @Override public void onChange(boolean selfChange){updateDebug();}
+    };
+    private synchronized Event change(Event previous,Event value){
+        if(active&&previous!=value)Health.event(app,value);
+        return value;
+    }
+    private void updateWifi(){
+        connection=change(connection,wifi.isEmpty()?Event.WIFI_DOWN:Event.WIFI_UP);
+    }
+    private void updateRoute(NetworkCapabilities caps){
+        route=change(route,caps==null?Event.NONE:Diagnostics.route(
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)));
+    }
+    private void updateDebug(){
+        Event value=Event.DEBUG_UNKNOWN;
+        try{
+            String setting=Settings.Global.getString(app.getContentResolver(),"adb_wifi_enabled");
+            value=Diagnostics.debug(setting);
+        }catch(RuntimeException inaccessible){}
+        debug=change(debug,value);
+    }
+    @SuppressWarnings("deprecation")
+    synchronized void start(){
+        active=true;
+        try{
+            NetworkRequest request=new NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build();
+            manager.registerNetworkCallback(request,wifiCallback,main);
+            watchingWifi=true;
+            // One initial snapshot, including Wi-Fi when mobile data is the default.
+            for(Network n:manager.getAllNetworks()){
+                NetworkCapabilities caps=manager.getNetworkCapabilities(n);
+                if(caps!=null&&request.canBeSatisfiedBy(caps))wifi.add(n);
+            }
+            updateWifi();
+        }catch(RuntimeException unavailable){connection=change(connection,Event.WIFI_UNKNOWN);}
+        try{
+            manager.registerDefaultNetworkCallback(defaultCallback,main);
+            watchingDefault=true;
+            current=manager.getActiveNetwork();
+            if(current==null)updateRoute(null);
+            else{
+                NetworkCapabilities caps=manager.getNetworkCapabilities(current);
+                if(caps!=null)updateRoute(caps);
+                else route=change(route,Event.UNKNOWN);
+            }
+        }catch(RuntimeException unavailable){route=change(route,Event.UNKNOWN);}
+        try{
+            app.getContentResolver().registerContentObserver(Settings.Global.getUriFor("adb_wifi_enabled"),false,debugObserver);
+            watchingDebug=true;
+            updateDebug();
+        }catch(RuntimeException unavailable){debug=change(debug,Event.DEBUG_UNKNOWN);}
+    }
+    synchronized void stop(){
+        active=false;
+        try{if(watchingWifi)manager.unregisterNetworkCallback(wifiCallback);}catch(RuntimeException ignored){}
+        try{if(watchingDefault)manager.unregisterNetworkCallback(defaultCallback);}catch(RuntimeException ignored){}
+        try{if(watchingDebug)app.getContentResolver().unregisterContentObserver(debugObserver);}catch(RuntimeException ignored){}
+    }
+}

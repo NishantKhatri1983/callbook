@@ -1,4 +1,5 @@
 package local.teamsnote;
+import local.teamsnote.Diagnostics.Event;
 
 import android.content.*;
 import android.content.pm.*;
@@ -16,7 +17,7 @@ final class AudioRecovery implements ServiceConnection {
     private static long next;
     private final Context app;
     private boolean bound;
-    private final Runnable timeout=()->finish("Recovery timed out",false);
+    private final Runnable timeout=()->finish(Event.TIMEOUT,false);
 
     private AudioRecovery(Context c){app=c.getApplicationContext();}
     static ComponentName provider(Context c){
@@ -46,7 +47,7 @@ final class AudioRecovery implements ServiceConnection {
         cancel();
         Watch.prefs(c).edit().putBoolean("tilesRecovery",enable).apply();
         Health.data(c).edit().remove("providerStatus").apply();
-        Health.event(c,System.currentTimeMillis(),enable?"Dev Mode Tiles recovery enabled":"Manual recovery selected");
+        Health.event(c,System.currentTimeMillis(),enable?Event.AUTO:Event.MANUAL);
         if(enable)request(c,true);
     }
     static long delay(int attempts){return attempts<=1?60_000L:attempts==2?300_000L:900_000L;}
@@ -57,15 +58,16 @@ final class AudioRecovery implements ServiceConnection {
                     ||(!manual&&SystemClock.elapsedRealtime()<next)||!Recovery.allowed(app)||!Recovery.requested(app))return;
             AudioRecovery op=new AudioRecovery(app);
             active=op;
+            Health.event(app,manual?Event.MANUAL_RETRY:Event.RETRY);
             op.start();
         });
     }
     private void start(){
         ComponentName service=provider(app);
-        if(service==null){finish("Install signed Dev Mode Tiles 1.9 or later",false);return;}
+        if(service==null){finish(Event.INSTALL,false);return;}
         try{bound=app.bindService(new Intent(ACTION).setComponent(service),this,Context.BIND_AUTO_CREATE);}
         catch(RuntimeException denied){bound=false;}
-        if(!bound){finish("Dev Mode Tiles connection unavailable",false);return;}
+        if(!bound){finish(Event.UNBOUND,false);return;}
         main.postDelayed(timeout,25000);
     }
     public void onServiceConnected(ComponentName name,IBinder binder){
@@ -78,38 +80,39 @@ final class AudioRecovery implements ServiceConnection {
             if(active!=this)return true;
             if(reply.what==2){
                 // A launcher exit code is insufficient. Wait for the engine READY packet.
+                Health.event(app,Event.LAUNCHED);
                 main.removeCallbacks(timeout);
                 main.postDelayed(timeout,10000);
             }else finish(reason(reply.what),false);
             return true;
         }));
-        try{new Messenger(binder).send(msg);}catch(RemoteException ex){finish("Provider disconnected",false);}
+        try{new Messenger(binder).send(msg);Health.event(app,Event.SENT);}catch(RemoteException ex){finish(Event.DISCONNECTED,false);}
     }
-    static String reason(int code){
+    static Event reason(int code){
         switch(code){
-            case 3:return "Wireless debugging is off";
-            case 4:return "Pair Local ADB in Dev Mode Tiles";
-            case 5:return "Check Wi-Fi and Wireless debugging";
-            case 6:return "Remote ADB test in progress";
-            case 8:return "Local ADB timed out";
-            case 9:return "Callbook identity rejected";
-            default:return "Verify Local ADB pairing in Dev Mode Tiles";
+            case 3:return Event.DISABLED;
+            case 4:return Event.PAIR;
+            case 5:return Event.PORT;
+            case 6:return Event.BUSY;
+            case 8:return Event.LOCAL_TIMEOUT;
+            case 9:return Event.REJECTED;
+            default:return Event.FAILED;
         }
     }
-    public void onServiceDisconnected(ComponentName n){if(active==this&&!Health.connected())finish("Provider disconnected",false);}
+    public void onServiceDisconnected(ComponentName n){if(active==this&&!Health.connected())finish(Event.DISCONNECTED,false);}
     public void onBindingDied(ComponentName n){onServiceDisconnected(n);}
     public void onNullBinding(ComponentName n){onServiceDisconnected(n);}
     static void ready(Context c){
         Context app=c.getApplicationContext();
         main.post(()->{
             failures=0;next=0;
-            if(active!=null)active.finish("Audio verified after recovery request",true);
+            if(active!=null)active.finish(Event.VERIFIED,true);
             else Health.data(app).edit().remove("providerStatus").apply();
         });
     }
     static void cancel(){
         if(Looper.myLooper()!=Looper.getMainLooper()){main.post(AudioRecovery::cancel);return;}
-        if(active!=null)active.release();
+        if(active!=null){Health.event(active.app,Event.CANCELLED);active.release();}
         failures=0;next=0;
     }
     private void release(){
@@ -118,13 +121,13 @@ final class AudioRecovery implements ServiceConnection {
         if(bound)app.unbindService(this);
         bound=false;
     }
-    private void finish(String text,boolean success){
+    private void finish(Event result,boolean success){
         if(active!=this)return;
         release();
         if(!success)next=SystemClock.elapsedRealtime()+delay(++failures);
         if(!Watch.prefs(app).getBoolean("requested",false))return;
         SharedPreferences p=Health.data(app);
-        if(!text.equals(p.getString("providerStatus","")))Health.event(app,System.currentTimeMillis(),text);
-        p.edit().putString("providerStatus",text).apply();
+        Health.event(app,result);
+        p.edit().putString("providerStatus",result.label).apply();
     }
 }

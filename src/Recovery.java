@@ -1,4 +1,5 @@
 package local.teamsnote;
+import local.teamsnote.Diagnostics.Event;
 
 import android.app.*;
 import android.content.*;
@@ -51,6 +52,7 @@ final class Recovery {
         try{
             c.startForegroundService(new Intent(c,Watch.class).setAction("resume"));
         }catch(IllegalStateException|SecurityException denied){
+            Health.event(c,Event.BLOCKED);
             alert(c,"Monitoring paused","Open Callbook to resume monitoring.");
         }
     }

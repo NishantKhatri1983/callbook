@@ -1,4 +1,5 @@
 package local.teamsnote;
+import local.teamsnote.Diagnostics.Event;
 import android.app.*;
 import android.content.*;
 import android.net.*;
@@ -17,6 +18,11 @@ public class Watch extends Service {
     static volatile String status="Monitoring off",route="";
     static volatile boolean mute,skip;
     int source;
+    private volatile NetworkHistory network;
+    Event[] networkStatus(){
+        NetworkHistory observer=network;
+        return observer==null?new Event[0]:observer.snapshot();
+    }
     // Persist only the user's controls, so a replacement engine cannot undo them mid-call.
     static void guard(Context c,int id,boolean stop,boolean muted){
         SharedPreferences.Editor e=prefs(c).edit();
@@ -118,6 +124,8 @@ public class Watch extends Service {
         if(manual||!prefs(this).contains("armedAt"))
             prefs(this).edit().putBoolean("requested",true).putLong("armedAt",System.currentTimeMillis()).commit();
         Health.started(this,manual);
+        network=new NetworkHistory(this);
+        network.start();
         HealthJob.schedule(this);
         new Thread(this::loop,"CallbookMonitor").start();
         return START_STICKY;
@@ -129,6 +137,7 @@ public class Watch extends Service {
     }
     synchronized void disconnect(){
         running=false;
+        if(network!=null){network.stop();network=null;}
         synchronized(Link.life){Link.life.notifyAll();}
         resetSocket();
     }
@@ -153,8 +162,9 @@ public class Watch extends Service {
         long now=SystemClock.uptimeMillis();
         if(offlineSince<0){
             offlineSince=now;
+            Event loss=Diagnostics.loss(online,Health.connected());
             online=false;
-            Health.lost(this,System.currentTimeMillis(),Health.connected()?"Audio connection interrupted":"Audio engine unavailable");
+            Health.lost(this,System.currentTimeMillis(),loss);
             update("Reconnecting audio");
         }else if(!warned&&now-offlineSince>=15000){
             warned=true;
@@ -209,6 +219,7 @@ public class Watch extends Service {
                     features=info&~3;
                     if((mask()&supported)==0)throw new IOException("No supported apps");
                     offlineSince=-1;warned=false;online=true;
+                    Health.event(this,Event.READY);
                     Health.finishGap(this,true);
                     AudioRecovery.ready(this);
                     Recovery.clear(this);
@@ -217,7 +228,7 @@ public class Watch extends Service {
                     int previous=features;
                     features=packet&~15;
                     if((previous&Engine.SUPERVISED)!=0&&(features&Engine.SUPERVISED)==0){
-                        Health.event(this,lastResponse,"Audio supervisor lost");
+                        Health.event(this,lastResponse,Event.SUPERVISOR);
                         Recovery.alert(this,"Audio recovery unavailable","Start a fresh phone audio session to restore automatic recovery.");
                     }
                     String state=ready();

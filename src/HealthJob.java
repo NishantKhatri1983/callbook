@@ -1,4 +1,5 @@
 package local.teamsnote;
+import local.teamsnote.Diagnostics.Event;
 
 import android.app.job.*;
 import android.content.*;
@@ -16,17 +17,20 @@ public class HealthJob extends JobService {
         try{
             if(c.getSystemService(JobScheduler.class).schedule(job)==JobScheduler.RESULT_SUCCESS)return;
         }catch(IllegalStateException ignored){}
-        Health.event(c,System.currentTimeMillis(),"Health job could not be scheduled");
+        Health.event(c,System.currentTimeMillis(),Event.SCHEDULE);
     }
     static void cancel(Context c){c.getSystemService(JobScheduler.class).cancel(ID);}
     static void check(Context c,boolean scheduled){
         if(!Watch.prefs(c).getBoolean("requested",false)){cancel(c);return;}
         if(!Recovery.requested(c))return;
         if(scheduled)Health.data(c).edit().putLong("job",System.currentTimeMillis()).apply();
+        if(!scheduled)Health.event(c,Event.CHECK);
         Watch w=Watch.self;
+        if(scheduled&&(w==null||Health.stale(w)||!w.online||!Health.connected()))
+            Health.event(c,Event.WATCHDOG);
         if(w==null){
             if(!Health.connected()){
-                Health.lost(c,System.currentTimeMillis(),"Listener and audio engine unavailable");
+                Health.lost(c,System.currentTimeMillis(),Event.MISSING);
                 if(AudioRecovery.enabled(c)){
                     Recovery.restore(c);
                     AudioRecovery.request(c,!scheduled);
@@ -37,7 +41,7 @@ public class HealthJob extends JobService {
         if(!w.running)return;
         if(!w.allowed()){w.off();return;}
         if(Health.stale(w)){
-            Health.lost(c,System.currentTimeMillis(),"Audio connection stalled");
+            Health.lost(c,System.currentTimeMillis(),Event.STALL);
             w.resetSocket();
             Recovery.alert(c,"Checking audio access","The recorder stopped responding. Callbook is reconnecting.");
         }else if(!w.online||!Health.connected()){

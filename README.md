@@ -50,9 +50,17 @@ Open **Callbook → Settings**, select the calling apps, allow notifications and
 
 Open **Settings → Recorder health → Add tile** and accept the Android prompt, or add Callbook using Quick Settings → Edit. The tile checks the listener, recent audio responses and selected apps while Android is listening for updates. Tap to open diagnostics. **Armed** means the engine completed a playback query and can see all selected apps. **Limited** means some selected apps are unavailable. Neither status guarantees intelligible audio on a particular route.
 
-The health page shows the listener uptime, last engine response, supervisor status, scheduled check time, alert availability, recent interruptions, recoveries and estimated downtime. Up to 12 local events are kept without call content. Clearing history clears the counters too. Phone charge is device-wide. Use **Android app info** to inspect system battery usage. The separately authorized engine may be accounted for under the shell user.
+The health page shows the listener uptime, last engine response, supervisor status, scheduled check time, alert availability, recent interruptions, recoveries and estimated downtime. Callbook keeps up to 120 recent events. Clearing history also resets past outage totals and recovery counts. An ongoing interruption continues to be timed. Phone charge is device-wide. Use **Android app info** to inspect system battery usage. The separately authorized engine may be accounted for under the shell user.
 
 While armed, the engine listens for playback changes and checks again after 2.5 seconds of inactivity. If callback registration fails it uses 350 ms polling. These waits do not hold an idle wake lock. A separate Android job requests a check every 15 minutes without a network requirement. Android can delay jobs. **Check now** runs the same checks on demand. The job can restore a missing listener when Android permits it, reset a stalled socket or warn about a lost session. Disarming cancels it.
+
+### Share diagnostics
+
+Open **Settings → Recorder health → Share diagnostics**. Review the exact text, then select **Choose app** or **Cancel**. No laptop, login, or debugging connection is required to read or share a report.
+
+While armed, Callbook observes Wi-Fi connections, the default network and the Wireless debugging switch where Android exposes it. Events include changes to the audio connection, watchdog interventions, Dev Mode Tiles requests and results, and the time until the engine responds again. A launcher result alone does not establish recovery. Observations start when the listener runs. Events during process death may be missing, and downtime is estimated. A VPN can obscure the underlying network. Mobile data does not identify the radio generation. The debugging switch cannot verify pairing or port availability.
+
+The report contains local timestamps, fixed event descriptions, current monitoring and connectivity status, recovery mode and downtime counters. Earlier versions' free-text entries stay on the phone. Reports exclude recordings, contacts, transcripts, network names, addresses, tokens and API keys. The app sends nothing automatically for diagnostics. Choose a trusted recipient because event times can reveal usage patterns.
 
 ### Optional Dev Mode Tiles recovery
 

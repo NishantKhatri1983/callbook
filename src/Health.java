@@ -1,6 +1,7 @@
 package local.teamsnote;
 
 import android.app.*;
+import local.teamsnote.Diagnostics.Event;
 import android.content.*;
 import android.os.*;
 import java.text.DateFormat;
@@ -12,47 +13,67 @@ final class Health {
     static String time(long ms){
         return ms<=0?"—":DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.MEDIUM).format(new Date(ms));
     }
-    static String duration(long ms){
-        long s=Math.max(0,ms)/1000;
-        return (s/3600)+"h "+((s/60)%60)+"m "+(s%60)+"s";
-    }
-    static synchronized void event(Context c,long when,String reason){
+    static String duration(long ms){return Diagnostics.duration(ms);}
+    static synchronized void event(Context c,long when,Event reason){
         SharedPreferences p=data(c);
-        String[] lines=p.getString("events","").split("\n");
-        StringBuilder log=new StringBuilder(time(when)).append("  ·  ").append(reason);
-        for(int i=0;i<Math.min(11,lines.length);i++)if(!lines[i].isEmpty())log.append('\n').append(lines[i]);
-        p.edit().putString("events",log.toString()).apply();
+        p.edit().putString("timeline",Diagnostics.add(p.getString("timeline",""),when,reason,0)).apply();
     }
-    static synchronized void lost(Context c,long when,String reason){
+    static void event(Context c,Event reason){event(c,System.currentTimeMillis(),reason);}
+    static int boot(Context c){
+        try{return android.provider.Settings.Global.getInt(c.getContentResolver(),"boot_count",-1);}
+        catch(RuntimeException unavailable){return -1;}
+    }
+    static long ongoing(Context c){
+        SharedPreferences p=data(c);
+        if(!p.contains("down"))return 0;
+        int id=p.getInt("downBoot",-1);
+        return Diagnostics.elapsed(p.getLong("down",0),System.currentTimeMillis(),
+            p.getLong("downTick",-1),SystemClock.elapsedRealtime(),id>=0&&id==boot(c));
+    }
+    static synchronized void lost(Context c,long when,Event reason){
         SharedPreferences p=data(c);
         if(p.contains("down"))return;
-        p.edit().putLong("down",when).putLong("lastLoss",when).putString("reason",reason).apply();
-        event(c,when,reason);
+        long tick=SystemClock.elapsedRealtime()-Math.max(0,System.currentTimeMillis()-when);
+        p.edit().putLong("down",when).putLong("lastLoss",when).putString("reason",reason.label)
+            .putLong("downTick",tick).putInt("downBoot",boot(c))
+            .putString("timeline",Diagnostics.add(p.getString("timeline",""),when,reason,0)).apply();
     }
     static synchronized void finishGap(Context c,boolean recovered){
         SharedPreferences p=data(c);
-        long now=System.currentTimeMillis(),down=p.getLong("down",0);
-        if(down==0)return;
-        p.edit().remove("down").putLong("total",p.getLong("total",0)+Math.max(0,now-down))
-            .putInt("recoveries",p.getInt("recoveries",0)+(recovered?1:0)).apply();
-        if(recovered)event(c,now,"Monitoring restored");
+        if(!p.contains("down"))return;
+        long gap=ongoing(c);
+        p.edit().remove("down").remove("downTick").remove("downBoot").putLong("total",p.getLong("total",0)+gap)
+            .putInt("recoveries",p.getInt("recoveries",0)+(recovered?1:0))
+            .putString("timeline",Diagnostics.add(p.getString("timeline",""),System.currentTimeMillis(),
+                recovered?Event.RESTORED:Event.CLOSED,gap)).apply();
+    }
+    static synchronized String report(Context c){
+        SharedPreferences p=data(c);
+        Watch w=Watch.self;
+        return Diagnostics.report(p.getString("timeline",""),Watch.prefs(c).getBoolean("requested",false),
+            w!=null&&w.running&&w.online&&connected()&&!stale(w),AudioRecovery.enabled(c),
+            p.getInt("recoveries",0),p.getLong("total",0),ongoing(c),w==null?new Event[0]:w.networkStatus());
+    }
+    static synchronized void clearHistory(Context c){
+        data(c).edit().remove("timeline").remove("events").remove("reason").remove("lastLoss")
+            .remove("recoveries").remove("total").apply();
     }
     static synchronized void started(Context c,boolean manual){
         SharedPreferences p=data(c);
         long now=System.currentTimeMillis();
         if(!manual&&p.contains("session")&&!p.contains("down")){
             long when=now;
-            String reason="Listener restarted";
+            Event reason=Event.RESTART;
             try{
                 for(ApplicationExitInfo exit:c.getSystemService(ActivityManager.class).getHistoricalProcessExitReasons(null,0,4)){
                     if(!c.getPackageName().equals(exit.getProcessName())||exit.getTimestamp()<p.getLong("session",0))continue;
                     when=Math.min(now,exit.getTimestamp());
                     switch(exit.getReason()){
-                        case ApplicationExitInfo.REASON_LOW_MEMORY:reason="Android reclaimed memory";break;
-                        case ApplicationExitInfo.REASON_CRASH:case ApplicationExitInfo.REASON_CRASH_NATIVE:reason="App crash";break;
-                        case ApplicationExitInfo.REASON_ANR:reason="App unresponsive";break;
-                        case ApplicationExitInfo.REASON_PACKAGE_UPDATED:reason="App updated";break;
-                        default:reason="Android process exit ("+exit.getReason()+")";
+                        case ApplicationExitInfo.REASON_LOW_MEMORY:reason=Event.MEMORY;break;
+                        case ApplicationExitInfo.REASON_CRASH:case ApplicationExitInfo.REASON_CRASH_NATIVE:reason=Event.CRASH;break;
+                        case ApplicationExitInfo.REASON_ANR:reason=Event.ANR;break;
+                        case ApplicationExitInfo.REASON_PACKAGE_UPDATED:reason=Event.UPDATE;break;
+                        default:reason=Event.EXIT;
                     }
                     break;
                 }
@@ -61,12 +82,12 @@ final class Health {
         }
         if(manual)finishGap(c,false);
         p.edit().putLong("session",now).apply();
-        event(c,now,manual?"Recorder armed":"Listener started");
+        event(c,now,manual?Event.ARM:Event.START);
     }
     static void stopped(Context c){
         finishGap(c,false);
         data(c).edit().remove("session").apply();
-        event(c,System.currentTimeMillis(),"Monitoring stopped");
+        event(c,System.currentTimeMillis(),Event.STOP);
     }
     static boolean connected(){
         IBinder b=Link.recorder;
@@ -98,14 +119,16 @@ final class Health {
     static String details(Context c){
         SharedPreferences p=data(c);
         Watch w=Watch.self;
-        long now=System.currentTimeMillis(),down=p.getLong("down",now);
+        long now=System.currentTimeMillis();
         int level=c.getSystemService(BatteryManager.class).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
         boolean exempt=c.getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(c.getPackageName());
         NotificationManager nm=c.getSystemService(NotificationManager.class);
         NotificationChannel alerts=nm.getNotificationChannel(Watch.DONE);
         boolean canAlert=nm.areNotificationsEnabled()&&alerts!=null&&alerts.getImportance()!=0;
+        StringBuilder network=new StringBuilder();
+        if(w!=null)for(Event value:w.networkStatus())if(value!=null)network.append("\n").append(value.label);
         return "Listener uptime   "+(w==null?"—":duration(SystemClock.elapsedRealtime()-w.since))+
-            "\nRecovery   "+AudioRecovery.detail(c)+
+            "\nRecovery   "+AudioRecovery.detail(c)+network+
             "\nAudio engine   "+mode(w)+"\nSupervisor   "+supervisor(w)+
             "\nLast response   "+time(w==null?0:w.lastResponse)+
             "\nHealth job   "+(HealthJob.pending(c)?"Scheduled":"Off")+
@@ -114,7 +137,7 @@ final class Health {
             "\nLast interruption   "+time(p.getLong("lastLoss",0))+
             "\nReason   "+p.getString("reason","—")+
             "\nRecoveries   "+p.getInt("recoveries",0)+
-            "\nObserved downtime   "+duration(p.getLong("total",0)+Math.max(0,now-down))+
+            "\nObserved downtime   "+duration(p.getLong("total",0)+ongoing(c))+
             "\nLast boot (approx.)   "+time(now-SystemClock.elapsedRealtime())+
             "\nPhone battery   "+(level>=0&&level<=100?level+"%":"—")+
             "\nBattery optimization   "+(exempt?"Unrestricted":"Managed by Android");

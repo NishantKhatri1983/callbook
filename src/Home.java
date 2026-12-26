@@ -28,6 +28,8 @@ public class Home extends Activity {
     MediaPlayer mp;
     TextView elapsed,play,status,detail,healthState,healthSummary,history;
     long nextHealth;
+    String displayedEvents;
+    boolean showAllEvents;
     Wave wave;
     float speed=1f;
     String last="",edition="";
@@ -593,7 +595,28 @@ public class Home extends Activity {
         healthState.setText(state);
         healthState.setTextColor(RecorderTile.active(state)?MINT:state.equals("Disarmed")?DIM:RED);
         healthSummary.setText(Health.details(this));
-        history.setText(Health.data(this).getString("events","No events yet"));
+        SharedPreferences data=Health.data(this);
+        String encoded=data.getString("timeline","");
+        if(!encoded.equals(displayedEvents)){
+            displayedEvents=encoded;
+            String legacy=data.getString("events","");
+            String text=Diagnostics.render(encoded,showAllEvents?Diagnostics.LIMIT:20);
+            if(showAllEvents&&!legacy.isEmpty())text+="\n\nEarlier versions (on device only)\n"+legacy;
+            history.setText(text);
+        }
+    }
+    static Intent shareReport(String snapshot){
+        return new Intent(Intent.ACTION_SEND).setType("text/plain")
+            .putExtra(Intent.EXTRA_SUBJECT,"Callbook recorder diagnostics")
+            .putExtra(Intent.EXTRA_TEXT,snapshot);
+    }
+    void diagnostics(){
+        String snapshot=Health.report(this);
+        new AlertDialog.Builder(this).setTitle("Review diagnostics").setMessage(snapshot)
+            .setNegativeButton("Cancel",null).setPositiveButton("Choose app",(dialog,which)->{
+                try{startActivity(Intent.createChooser(shareReport(snapshot),"Share diagnostics"));}
+                catch(ActivityNotFoundException missing){toast("No app available to share text");}
+            }).show();
     }
     void healthPage(){
         LinearLayout top=card();
@@ -606,6 +629,8 @@ public class Home extends Activity {
             toast("Recorder check • "+Health.state(this));
         });
         btn(actions,"Add tile",WHITE,this::addTile);
+        btn(top,"Share diagnostics",WHITE,this::diagnostics);
+        hint(top,"Review a text report before sharing. It includes event times and connectivity changes. No audio, transcripts, addresses or credentials.");
         recoveryOptions(top);
         btn(top,"Audio access & recovery",WHITE,this::help);
         if(!p.getBoolean("requested",false))btn(top,"Arm recorder",MINT,()->{go(0);arm();});
@@ -620,13 +645,17 @@ public class Home extends Activity {
         });
         section("RECENT EVENTS");
         LinearLayout events=card();
+        displayedEvents=null;
         history=label(events,"",14,WHITE,false);
         history.setLineSpacing(dp(5),1);
-        hint(events,"Last 12 events on this phone. No call content or contact details.");
+        hint(events,"Newest first. Up to 120 events while monitoring. Wireless debugging shows the Android switch when readable. It does not confirm a working connection.");
+        btn(events,showAllEvents?"Show latest 20":"Show all events",WHITE,()->{showAllEvents=!showAllEvents;render();});
         btn(events,"Clear history",WHITE,()->{
-            Health.data(this).edit().remove("events").remove("reason").remove("lastLoss")
-                .remove("recoveries").remove("total").apply();
-            refreshHealth();
+            confirm("Clear diagnostic history?","This resets past events, recoveries and downtime. Any current interruption will continue to be timed.","Clear",()->{
+                Health.clearHistory(this);
+                displayedEvents=null;
+                refreshHealth();
+            });
         });
         refreshHealth();
     }

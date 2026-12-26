@@ -1,0 +1,99 @@
+package local.teamsnote;
+
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+
+/** Only event codes and numeric times cross the storage and sharing boundary. */
+final class Diagnostics {
+    static final int LIMIT=120;
+    enum Event {
+        ARM("Recorder armed"), START("Listener started"), STOP("Monitoring stopped"),
+        RESTART("Listener restarted"), BOOT("Phone restarted"), UPDATE("App updated"),
+        MEMORY("Android reclaimed memory"), CRASH("App crash"), ANR("App unresponsive"),
+        EXIT("Android process ended"), MISSING("Listener and audio engine unavailable"),
+        STALL("Audio connection stalled"), INTERRUPTED("Audio connection interrupted"),
+        ENGINE_STOPPED("Audio engine stopped"), OFFLINE("Audio engine unavailable"), SUPERVISOR("Audio supervisor lost"),
+        READY("Audio engine ready"), RESTORED("Monitoring restored"), CLOSED("Monitoring ended during outage"),
+        SCHEDULE("Health job could not be scheduled"), WATCHDOG("Watchdog attempting recovery"),
+        CHECK("Manual recorder check"), RETRY("Automatic recovery requested"),
+        MANUAL_RETRY("Manual recovery requested"), BLOCKED("Android blocked listener startup"),
+        AUTO("Dev Mode Tiles recovery enabled"), MANUAL("Manual recovery selected"),
+        INSTALL("Install signed Dev Mode Tiles 1.9 or later"), UNBOUND("Dev Mode Tiles connection unavailable"),
+        SENT("Sent launcher request to Dev Mode Tiles"), LAUNCHED("Dev Mode Tiles reported launcher success"),
+        TIMEOUT("Recovery timed out"), DISCONNECTED("Provider disconnected"),
+        CANCELLED("Recovery request cancelled"), VERIFIED("Audio verified after recovery request"),
+        DISABLED("Wireless debugging is off"), PAIR("Pair Local ADB in Dev Mode Tiles"),
+        PORT("Check Wi-Fi and Wireless debugging"), BUSY("Remote ADB test in progress"),
+        LOCAL_TIMEOUT("Local ADB timed out"), REJECTED("Callbook identity rejected"),
+        FAILED("Verify Local ADB pairing in Dev Mode Tiles"),
+        WIFI_UP("Wi-Fi connected"), WIFI_DOWN("Wi-Fi disconnected"), WIFI_UNKNOWN("Wi-Fi status unavailable"),
+        CELL("Mobile data active"), WIFI("Wi-Fi active"), OTHER("Other network active"),
+        NONE("No active network"), UNKNOWN("Active network unknown"),
+        DEBUG_ON("Wireless debugging on"), DEBUG_OFF("Wireless debugging off"),
+        DEBUG_UNKNOWN("Wireless debugging status unavailable");
+        final String label;
+        Event(String text){label=text;}
+    }
+
+    static Event loss(boolean online,boolean connected){
+        if(connected)return Event.INTERRUPTED;
+        return online?Event.ENGINE_STOPPED:Event.OFFLINE;
+    }
+    static Event route(boolean wifi,boolean mobile){
+        return wifi?Event.WIFI:mobile?Event.CELL:Event.OTHER;
+    }
+    static Event debug(String value){
+        return "1".equals(value)?Event.DEBUG_ON:"0".equals(value)?Event.DEBUG_OFF:Event.DEBUG_UNKNOWN;
+    }
+    static String add(String previous,long when,Event event,long duration){
+        String entry=when+" "+event.name()+" "+duration;
+        if(previous.isEmpty())return entry;
+        int end=-1;
+        for(int i=1;i<LIMIT;i++){
+            end=previous.indexOf('\n',end+1);
+            if(end<0)return entry+"\n"+previous;
+        }
+        return entry+"\n"+previous.substring(0,end);
+    }
+    static String duration(long millis){
+        long seconds=Math.max(0,millis)/1000;
+        if(millis>0&&millis<1000)return "<1s";
+        return (seconds/3600)+"h "+((seconds/60)%60)+"m "+(seconds%60)+"s";
+    }
+    static long elapsed(long started,long now,long tick,long current,boolean sameBoot){
+        if(sameBoot&&tick>=0&&current>=tick)return current-tick;
+        return Math.max(0,now-started);
+    }
+    static String render(String encoded,int limit){
+        SimpleDateFormat time=new SimpleDateFormat("yyyy-MM-dd HH:mm:ss",Locale.ROOT);
+        StringBuilder result=new StringBuilder();
+        int count=0;
+        for(String line:encoded.split("\n")){
+            if(count>=Math.min(LIMIT,limit))break;
+            String[] parts=line.split(" ",-1);
+            if(parts.length!=3)continue;
+            try{
+                long when=Long.parseLong(parts[0]),ms=Long.parseLong(parts[2]);
+                Event event=Event.valueOf(parts[1]);
+                if(when<=0||ms<0)continue;
+                if(count++>0)result.append('\n');
+                result.append(time.format(new Date(when))).append("  ·  ").append(event.label);
+                if(event==Event.RESTORED||event==Event.CLOSED)result.append(" (gap ").append(duration(ms)).append(')');
+            }catch(IllegalArgumentException badRecord){ /* Never echo unknown or legacy text. */ }
+        }
+        return result.length()==0?"No events yet":result.toString();
+    }
+    static String report(String encoded,boolean armed,boolean online,boolean automatic,int recoveries,long total,long ongoing,Event... network){
+        StringBuilder status=new StringBuilder();
+        for(Event value:network)if(value!=null)status.append("\n").append(value.label);
+        return "Callbook 1.8 · Recorder diagnostics\n"+
+            "Monitoring: "+(!armed?"Disarmed":online?"Connected":"Unavailable")+
+            "\nRecovery: "+(automatic?"Automatic":"Manual")+
+            "\nRecoveries: "+recoveries+
+            "\nObserved downtime: "+duration(total+ongoing)+
+            (ongoing>0?"\nCurrent interruption: "+duration(ongoing):"")+
+            status.toString()+
+            "\n\nRecent events (local time, newest first)\n"+render(encoded,LIMIT);
+    }
+}
