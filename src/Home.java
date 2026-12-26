@@ -146,7 +146,11 @@ public class Home extends Activity {
         else if(running)btn(controls,"Disarm",WHITE,()->control("off"));
         else btn(controls,"Arm recorder",MINT,this::arm);
         if(last.contains("offline"))hint(top,"Call detection is paused. Restore phone audio access. Re-arming alone cannot restart the audio process.");
-        if(last.contains("offline")||last.contains("unavailable"))btn(top,"Restore audio access",WHITE,this::help);
+        if(last.contains("offline")||last.contains("unavailable")){
+            if(AudioRecovery.enabled(this))hint(top,AudioRecovery.detail(this));
+            btn(top,"Recorder health",MINT,()->go(3));
+            btn(top,"Restore audio access",WHITE,this::help);
+        }
         if(!running&&p.getBoolean("requested",false))hint(top,"Monitoring paused. Waiting for the recorder to resume.");
         if(!Store.trouble.isEmpty())label(box,Store.trouble,14,RED,true);
         section("RECORDINGS");
@@ -516,6 +520,7 @@ public class Home extends Activity {
         LinearLayout l=card();toggle(l,"teams","Microsoft Teams",true);toggle(l,"wa","WhatsApp",true);toggle(l,"mic","Include my microphone",true);
         hint(l,"Headphones can stay connected. Callbook mic access is independent of the calling app’s mute button. Consent is required.");
         btn(l,"Recorder health",MINT,()->go(3));
+        recoveryOptions(l);
         btn(l,"Audio access & recovery",WHITE,this::help);
         if(Build.VERSION.SDK_INT>=36){
             boolean allowed=getSystemService(NotificationManager.class).canPostPromotedNotifications();
@@ -601,6 +606,7 @@ public class Home extends Activity {
             toast("Recorder check • "+Health.state(this));
         });
         btn(actions,"Add tile",WHITE,this::addTile);
+        recoveryOptions(top);
         btn(top,"Audio access & recovery",WHITE,this::help);
         if(!p.getBoolean("requested",false))btn(top,"Arm recorder",MINT,()->{go(0);arm();});
         section("MONITORING");
@@ -635,6 +641,23 @@ public class Home extends Activity {
                     else toast(manual);
                 });
         }catch(RuntimeException ex){toast(manual);}
+    }
+    void recoveryOptions(LinearLayout panel){
+        boolean automatic=AudioRecovery.enabled(this);
+        label(panel,"Recovery provider",15,WHITE,true);
+        LinearLayout row=row(panel);
+        btn(row,"Manual",automatic?WHITE:MINT,()->{
+            if(automatic){AudioRecovery.configure(this,false);render();}
+        });
+        btn(row,"Automatic",automatic?MINT:WHITE,()->{
+            if(automatic)return;
+            if(AudioRecovery.provider(this)==null){toast("Install signed Dev Mode Tiles 1.9 or later");return;}
+            confirm("Use Dev Mode Tiles?","While armed, Callbook can ask Dev Mode Tiles to start its audio engine using the existing Local ADB pairing, including after reboot. Wireless debugging must already be on. No remote port is opened. Disarm stops recovery. Choose Manual here to revoke this permission.","Enable",()->{
+                AudioRecovery.configure(this,true);
+                render();
+            });
+        });
+        hint(panel,automatic?"Dev Mode Tiles • paired Local ADB required. Check now in Recorder health to retry.":"Manual shell or LADB. Automatic uses Dev Mode Tiles on this phone.");
     }
     void help(){
         String cmd="unzip -p \"$(pm path --user 0 local.teamsnote | head -1 | cut -d: -f2)\" activate.sh | sh";

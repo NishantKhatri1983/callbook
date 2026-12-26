@@ -54,6 +54,14 @@ The health page shows the listener uptime, last engine response, supervisor stat
 
 While armed, the engine listens for playback changes and checks again after 2.5 seconds of inactivity. If callback registration fails it uses 350 ms polling. These waits do not hold an idle wake lock. A separate Android job requests a check every 15 minutes without a network requirement. Android can delay jobs. **Check now** runs the same checks on demand. The job can restore a missing listener when Android permits it, reset a stalled socket or warn about a lost session. Disarming cancels it.
 
+### Optional Dev Mode Tiles recovery
+
+Choose **Settings → Recovery provider → Automatic → Enable** on the signed release to use Dev Mode Tiles 1.9 or later. First verify Local ADB inside Dev Mode Tiles using Android Wireless debugging on trusted Wi-Fi. Manual is the default. Choosing **Manual** cancels provider retries and leaves the standalone launcher available.
+
+When armed and the audio engine disappears, Callbook gives the existing supervisor a chance to recover, then asks the verified provider to start the installed Callbook audio launcher. No command text, recording or credential is passed between apps. Both apps check signing identities. The provider uses its own saved pairing on the phone and closes the connection. A successful launch must still produce a recorder handshake. Open **Recorder health → Check now** to retry after restoring connectivity. Failed automatic requests back off for approximately one, five and then fifteen minutes.
+
+Disarm cancels requests. After a reboot the app attempts recovery only if previously armed, Automatic is enabled and Android allows it. If the phone is locked after restarting, Wi-Fi or debugging is off, or pairing has expired, unlock the phone, check Wireless debugging and verify Local ADB. The provider does not enable debugging or start a remote session. Recovery on mobile data alone is not guaranteed. Standalone builds can always use the manual activation instructions.
+
 ### Listener recovery
 
 While armed, Callbook tries to resume the visible listener when the phone audio process reconnects or the library reopens. **Disarm** clears the request. After using Android’s Stop control, open Callbook and arm it again. Notifications for **Recorder & live timer** must stay enabled.
@@ -62,7 +70,7 @@ While armed, Callbook tries to resume the visible listener when the phone audio 
 - **Audio access offline** means the interruption has lasted about 15 seconds or more. Callbook posts a warning on the **Recorded calls** channel and keeps checking. When audio access returns, the warning clears automatically.
 - If the warning persists, use **Restore audio access → Copy command** in the library and run it in an authorized Android shell on the phone. The command uses the launcher packaged in the installed APK. If LADB is installed, **Copy & open LADB** copies the command and opens the app. Review, paste and run it there yourself. Check for **Armed**.
 
-The launcher is bound to the APK used for activation. An older running engine does not gain these retries by installing an update. Start a fresh session after updating, for example by rebooting and activating again. If Android ends the whole shell session or the phone restarts, the app cannot restore that authorization on its own. A break in audio access can cause a missed or split recording. Missing audio cannot be recovered.
+The launcher is bound to the APK used for activation. An older running engine does not gain these retries by installing an update. Start a fresh session after updating, for example by rebooting and activating again. If Android ends the whole shell session or the phone restarts, use the optional paired provider or activate manually. A break in audio access can cause a missed or split recording. Missing audio cannot be recovered.
 
 Tap **Stop recording** to skip the rest of a call or **Disarm** to stop monitoring. Voice playback can include ringback and may begin before a call is answered. After playback ends, wait for the saved notification.
 

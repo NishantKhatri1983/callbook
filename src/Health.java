@@ -105,6 +105,7 @@ final class Health {
         NotificationChannel alerts=nm.getNotificationChannel(Watch.DONE);
         boolean canAlert=nm.areNotificationsEnabled()&&alerts!=null&&alerts.getImportance()!=0;
         return "Listener uptime   "+(w==null?"—":duration(SystemClock.elapsedRealtime()-w.since))+
+            "\nRecovery   "+AudioRecovery.detail(c)+
             "\nAudio engine   "+mode(w)+"\nSupervisor   "+supervisor(w)+
             "\nLast response   "+time(w==null?0:w.lastResponse)+
             "\nHealth job   "+(HealthJob.pending(c)?"Scheduled":"Off")+

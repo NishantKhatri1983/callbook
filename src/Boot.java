@@ -6,7 +6,8 @@ public class Boot extends BroadcastReceiver {
         else if(Intent.ACTION_BOOT_COMPLETED.equals(i.getAction())&&Watch.self==null&&Recovery.requested(c)){
             Health.lost(c,System.currentTimeMillis(),"Phone restarted");
             HealthJob.schedule(c);
-            Recovery.alert(c,"Callbook needs audio access","Open Callbook to reconnect after restarting.");
+            if(AudioRecovery.enabled(c))Recovery.restore(c);
+            else Recovery.alert(c,"Callbook needs audio access","Open Callbook to reconnect after restarting.");
         }
     }
 }

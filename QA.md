@@ -62,3 +62,7 @@ For the events test, build a disposable test package with both entries of Engine
 The recovery suite also exercises job registration and cancellation, stale responses, link reset, history limits, downtime and tile status. During the test, use Android JobScheduler to run job 702 on the disposable package and verify that it is gone after Disarm. The regular suite covers the recording tile state. On a device, add the tile from Recorder health and check that it opens diagnostics. Confirm the first scheduled check after an idle period.
 
 For power testing, compare equivalent unplugged periods with similar network, screen use and call activity over 24–48 hours. Include shell activity when interpreting Android power attribution. Do not infer a daily battery percentage from the fallback interval. Test real consenting calls with the screen locked and a Bluetooth headset separately.
+
+## Paired recovery
+
+Use matching signed releases and an authorized test phone. Verify that Manual is the default, the provider checks signatures and a narrower test package cannot request activation. With an idle phone and Automatic enabled, interrupt only the authorized test audio session and confirm a new supervisor, engine and Armed handshake. Check that no remote port was opened. Test unavailable Wi-Fi, a revoked pairing, Android Stop, Disarm and a reboot separately on a device where interruptions are permitted. Do not reboot a working phone during a call.

@@ -84,6 +84,9 @@ public class Check extends Instrumentation {
         }
     }
     void recovery(Context c){
+        check(!AudioRecovery.enabled(c),"Manual provider by default");
+        check(AudioRecovery.delay(1)==60000&&AudioRecovery.delay(2)==300000&&AudioRecovery.delay(20)==900000,"Bounded retries");
+        check(AudioRecovery.reason(3).contains("off")&&AudioRecovery.reason(6).contains("progress"),"Recovery status codes");
         IBinder original=Link.recorder;
         check(original!=null&&original.isBinderAlive(),"Audio link for recovery test");
         check(!Watch.prefs(c).getBoolean("requested",false)&&!Watch.prefs(c).getBoolean("live",false),"Fresh test profile");
@@ -129,6 +132,11 @@ public class Check extends Instrumentation {
             SystemClock.sleep(1000);
             check(Watch.self==null,"Disarm blocks recovery");
             check(!HealthJob.pending(c)&&Health.state(c).equals("Disarmed"),"Disarm cancels watchdog");
+            runOnMainSync(()->AudioRecovery.configure(c,true));
+            waitForIdleSync();
+            check(AudioRecovery.enabled(c)&&Watch.self==null&&!Recovery.requested(c),"Provider cannot rearm after Disarm");
+            runOnMainSync(()->AudioRecovery.configure(c,false));
+            check(!AudioRecovery.enabled(c),"Manual provider revokes access");
             for(int j=0;j<15;j++)Health.event(c,System.currentTimeMillis(),"Sample "+j);
             check(Health.data(c).getString("events","").split("\\n").length==12,"History bounded");
         }finally{

@@ -31,6 +31,7 @@ final class Recovery {
     }
     static void disarm(Context c){
         Watch.prefs(c).edit().putBoolean("requested",false).remove("armedAt").commit();
+        AudioRecovery.cancel();
         HealthJob.cancel(c);
         Health.stopped(c);
         clear(c);

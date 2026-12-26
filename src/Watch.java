@@ -172,6 +172,9 @@ public class Watch extends Service {
                 if(!running)break;
                 if(offlineSince<0)Log.w("Callbook","Audio link interrupted: "+ex.getClass().getSimpleName());
                 disconnected();
+                // Give the existing supervisor first chance to replace the child.
+                if(SystemClock.uptimeMillis()-offlineSince>=4500&&AudioRecovery.enabled(this)&&!Health.connected())
+                    AudioRecovery.request(this,false);
                 synchronized(Link.life){
                     beat=SystemClock.uptimeMillis();
                     try{if(running&&before==Link.recorder)Link.life.wait(warned?(Health.connected()?5000:60000):1500);}
@@ -207,6 +210,7 @@ public class Watch extends Service {
                     if((mask()&supported)==0)throw new IOException("No supported apps");
                     offlineSince=-1;warned=false;online=true;
                     Health.finishGap(this,true);
+                    AudioRecovery.ready(this);
                     Recovery.clear(this);
                     update(ready());
                 }else if(op==Engine.IDLE||op==Engine.SKIPPING){

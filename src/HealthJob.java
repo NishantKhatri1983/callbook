@@ -27,7 +27,10 @@ public class HealthJob extends JobService {
         if(w==null){
             if(!Health.connected()){
                 Health.lost(c,System.currentTimeMillis(),"Listener and audio engine unavailable");
-                Recovery.alert(c,"Callbook is offline","Open Callbook to restore phone audio access.");
+                if(AudioRecovery.enabled(c)){
+                    Recovery.restore(c);
+                    AudioRecovery.request(c,!scheduled);
+                }else Recovery.alert(c,"Callbook is offline","Open Callbook to restore phone audio access.");
             }else Recovery.restore(c);
             return;
         }
@@ -38,6 +41,7 @@ public class HealthJob extends JobService {
             w.resetSocket();
             Recovery.alert(c,"Checking audio access","The recorder stopped responding. Callbook is reconnecting.");
         }else if(!w.online||!Health.connected()){
+            AudioRecovery.request(c,!scheduled);
             synchronized(Link.life){Link.life.notifyAll();}
             if(w.warned)Recovery.alert(c,"Callbook is offline","Open Callbook to restore phone audio access.");
         }else if((w.supported&w.mask())!=w.mask()){
