@@ -41,4 +41,4 @@ if (!$remoteHead -or ($remoteHead -split '\s+')[0] -ne $head) {throw 'Push the r
 if ((Invoke-CheckedCommand git rev-parse HEAD) -ne $head) {throw 'HEAD changed during the build.'}
 if (Invoke-CheckedCommand git ls-remote origin "refs/tags/$tag") {throw 'This version already exists. Increment versionCode and versionName.'}
 Invoke-CheckedCommand gh release create $tag $apk "$apk.sha256" --target $head --title "Callbook $tag" --notes-file $NotesFile
-Invoke-CheckedCommand gh release view $tag --json url,assets
+Invoke-CheckedCommand gh release view $tag --json 'url,assets'
