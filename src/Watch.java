@@ -219,15 +219,15 @@ public class Watch extends Service {
             DataOutputStream out=new DataOutputStream(new FileOutputStream(s.getFileDescriptor()));
             DataInputStream in=new DataInputStream(new FileInputStream(s.getFileDescriptor()));
             out.writeByte(mask()|Engine.TELEMETRY);
-            byte[] pcm=new byte[6400];long checked=0,idleSince=-1;
+            byte[] pcm=null;long checked=0,idleSince=-1;
             while(running){
                 int packet=in.readUnsignedByte();if(!running)return;
                 int op=packet&15;
                 beat=SystemClock.uptimeMillis();
                 lastResponse=System.currentTimeMillis();
-                if(beat-checked>1000){
+                if(beat-checked>30_000){
                     checked=beat;
-                    if(!allowed()){off();return;}
+                    if(!allowed()){off(Event.NOTIF_OFF);return;}
                 }
                 if(op==Engine.READY){
                     int info=in.readUnsignedByte();
@@ -272,6 +272,7 @@ public class Watch extends Service {
                     update("Recording "+route);
                     out.writeByte(mute?2:1);
                 }else if(op==Engine.BLOCK){
+                    if(pcm==null)pcm=new byte[6400];
                     int flags=in.readUnsignedByte();in.readFully(pcm);
                     if((flags&1)==0&&!mute){mute=true;update("Remote only");}
                     if((flags&2)!=0&&!status.contains("silenced")){update("Playback silenced");Store.put(current,"warning","Android silenced remote audio during this call");}

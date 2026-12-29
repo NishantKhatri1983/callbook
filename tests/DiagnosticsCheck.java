@@ -50,7 +50,7 @@ public class DiagnosticsCheck {
         check(Diagnostics.retryLabel(14_200).equals("15s"),"retry label seconds");
         check(Diagnostics.retryLabel(60_000).equals("1 min"),"retry label 1m");
         check(Diagnostics.retryLabel(241_000).equals("5 min"),"retry label ceil minutes");
-        check(Diagnostics.report("",true,true,true,0,0,0).startsWith("Callbook 1.9 "),"report version 1.9");
+        check(Diagnostics.report("",true,true,true,0,0,0).startsWith("Callbook 1.10 "),"report version 1.10");
         System.out.println(passed+" diagnostics checks passed");
     }
 }

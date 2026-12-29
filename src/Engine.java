@@ -16,11 +16,17 @@ public final class Engine {
     static final int IDLE=0, START=1, BLOCK=2, END=3, FAIL=4, GAP=5, READY=6, SKIPPING=7;
     // Only a client requesting telemetry gets extended READY and idle packets.
     static final int TELEMETRY=128, EVENTS=16, SUPERVISED=32, MODERN=64;
-    static final int IDLE_MS=2500;
+    static final int IDLE_MS=30_000, SKIP_MS=2500, RECV_MS=40_000, CAP_TTL_MS=60_000;
+    private static long capCheckedAt=-CAP_TTL_MS;
+    private static boolean supervisedCache;
     static int capabilities(boolean events){
-        String parent=System.getenv("CALLBOOK_PARENT"),apk=System.getenv("CLASSPATH");
-        boolean supervised=String.valueOf(android.system.Os.getppid()).equals(parent)&&apk!=null&&new File(apk).isFile();
-        return MODERN|(events?EVENTS:0)|(supervised?SUPERVISED:0);
+        long now=SystemClock.elapsedRealtime();
+        if(now-capCheckedAt>=CAP_TTL_MS){
+            String parent=System.getenv("CALLBOOK_PARENT"),apk=System.getenv("CLASSPATH");
+            supervisedCache=String.valueOf(android.system.Os.getppid()).equals(parent)&&apk!=null&&new File(apk).isFile();
+            capCheckedAt=now;
+        }
+        return MODERN|(events?EVENTS:0)|(supervisedCache?SUPERVISED:0);
     }
     static final class Changes extends AudioManager.AudioPlaybackCallback implements AutoCloseable {
         final android.os.HandlerThread thread=new android.os.HandlerThread("PlaybackChanges");
@@ -36,9 +42,9 @@ public final class Engine {
             changed=true;
             notifyAll();
         }
-        synchronized void awaitChange()throws InterruptedException{
+        synchronized void awaitChange(int timeoutMs)throws InterruptedException{
             // Latch changes during detect and the socket exchange. Recheck if a callback was lost.
-            if(!changed)wait(registered?IDLE_MS:350);
+            if(!changed)wait(registered?timeoutMs:350);
             changed=false;
         }
         public void close(){
@@ -48,6 +54,14 @@ public final class Engine {
         }
     }
     static int uid(String name) throws Exception {
+        // Prefer direct Binder lookup to avoid forking pm subprocesses on startup/reconnect.
+        try{
+            int found=FakeContext.get().getPackageManager().getPackageUid(name,
+                android.content.pm.PackageManager.PackageInfoFlags.of(0));
+            if(found>=10000)return found;
+        }catch(android.content.pm.PackageManager.NameNotFoundException missing){
+            return -1;
+        }catch(Exception unavailable){ /* Fall back to pm below. */ }
         Process proc = new ProcessBuilder("pm","list","packages","--user","0","-U",name).start();
         try(BufferedReader r = new BufferedReader(new InputStreamReader(proc.getInputStream()))){
             String line;
@@ -88,7 +102,7 @@ public final class Engine {
                 data.enforceInterface(Link.AUTH);
                 try{
                     android.os.ParcelFileDescriptor[] pair=android.os.ParcelFileDescriptor.createSocketPair();
-                    android.system.Os.setsockoptTimeval(pair[0].getFileDescriptor(),android.system.OsConstants.SOL_SOCKET,android.system.OsConstants.SO_RCVTIMEO,android.system.StructTimeval.fromMillis(6500));
+                    android.system.Os.setsockoptTimeval(pair[0].getFileDescriptor(),android.system.OsConstants.SOL_SOCKET,android.system.OsConstants.SO_RCVTIMEO,android.system.StructTimeval.fromMillis(RECV_MS));
                     reply.writeNoException();pair[0].writeToParcel(reply,android.os.Parcelable.PARCELABLE_WRITE_RETURN_VALUE);
                     new Thread(()->runSession(pair[1]),"CallbookCapture").start();
                     return true;
@@ -168,7 +182,7 @@ public final class Engine {
             }else skippedAt=SystemClock.elapsedRealtime();
             out.writeByte((skip<0?IDLE:SKIPPING)|(extended?capabilities(changes.registered):0));
             int next=in.readUnsignedByte()&3;
-            if(next!=0&&mask==next)changes.awaitChange();
+            if(next!=0&&mask==next)changes.awaitChange(skip<0?IDLE_MS:SKIP_MS);
             mask=next;
             if(mask!=0)id=detect(mask);
         }

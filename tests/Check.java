@@ -130,7 +130,7 @@ public class Check extends Instrumentation {
             w.supported=1;
             check(Health.state(c).equals("Limited"),"Partial access tile");
             w.supported=3;
-            Watch.beat=SystemClock.uptimeMillis()-12000;
+            Watch.beat=SystemClock.uptimeMillis()-(Health.staleMs(w)+3000);
             check(Health.state(c).equals("Offline"),"Stale heartbeat hidden");
             runOnMainSync(()->HealthJob.check(c,true));
             await(()->Watch.beat>SystemClock.uptimeMillis()-5000&&Health.state(c).equals("Armed")&&!alert(c),10,"Stalled socket recovered");
@@ -165,6 +165,8 @@ public class Check extends Instrumentation {
         check(AudioRecovery.conditionDelay(1200,20000,15000)==1200,"Condition delay after cooldown");
         check(AudioRecovery.conditionDelay(1200,3000,15000)==12000,"Condition delay honors cooldown");
         check(AudioRecovery.conditionDelay(2500,0,15000)==15000,"Wi-Fi trigger cooldown");
+        check(Health.staleMs(null)==9_000,"Legacy stale threshold");
+        check(Engine.IDLE_MS==30_000&&Engine.RECV_MS==40_000&&Health.STALE_EVENT_MS>Engine.RECV_MS,"Heartbeat timeout chain");
         check(Diagnostics.retryLabel(500).equals("1s")&&Diagnostics.retryLabel(241000).equals("5 min"),"Retry countdown labels");
         HealthJob.schedule(c);
         try{

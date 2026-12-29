@@ -94,8 +94,12 @@ final class Health {
         IBinder b=Link.recorder;
         return b!=null&&b.isBinderAlive();
     }
+    static final int STALE_EVENT_MS=42_000, STALE_LEGACY_MS=9_000;
+    static long staleMs(Watch w){
+        return w!=null&&(w.features&Engine.MODERN)!=0&&(w.features&Engine.EVENTS)!=0?STALE_EVENT_MS:STALE_LEGACY_MS;
+    }
     static boolean stale(Watch w){
-        return w!=null&&w.running&&w.online&&SystemClock.uptimeMillis()-Watch.beat>9000;
+        return w!=null&&w.running&&w.online&&SystemClock.uptimeMillis()-Watch.beat>staleMs(w);
     }
     static String state(Context c){
         Watch w=Watch.self;

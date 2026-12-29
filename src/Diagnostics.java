@@ -96,7 +96,7 @@ final class Diagnostics {
     static String report(String encoded,boolean armed,boolean online,boolean automatic,int recoveries,long total,long ongoing,Event... network){
         StringBuilder status=new StringBuilder();
         for(Event value:network)if(value!=null)status.append("\n").append(value.label);
-        return "Callbook 1.9 · Recorder diagnostics\n"+
+        return "Callbook 1.10 · Recorder diagnostics\n"+
             "Monitoring: "+(!armed?"Disarmed":online?"Connected":"Unavailable")+
             "\nRecovery: "+(automatic?"Automatic":"Manual")+
             "\nRecoveries: "+recoveries+

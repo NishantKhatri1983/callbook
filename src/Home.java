@@ -91,8 +91,29 @@ public class Home extends Activity {
         if(s!=null&&s.matches("[0-9]+-[012]")){selected=new File(Store.root(this),s);if(selected.exists()){go(1);return;}}
         go(0);
     }
-    public void onResume(){super.onResume();Recovery.restore(this);screenOn=true;handler.removeCallbacks(tick);handler.post(tick);}
+    public void onStart(){super.onStart();if(box==null)render();}
+    public void onResume(){super.onResume();Recovery.restore(this);screenOn=true;if(box==null)render();handler.removeCallbacks(tick);handler.post(tick);}
     public void onPause(){super.onPause();screenOn=false;handler.removeCallbacks(tick);if(mp!=null&&mp.isPlaying())mp.pause();}
+    public void onStop(){
+        super.onStop();
+        handler.removeCallbacks(tick);
+        release();
+        // Release idle view/waveform allocations when hidden so background Watch keeps minimal RAM.
+        if(box!=null&&!isChangingConfigurations()){
+            status=null;elapsed=null;play=null;wave=null;detail=null;healthState=null;healthSummary=null;history=null;
+            scroll=null;box=null;page.removeAllViews();
+        }
+    }
+    public void onTrimMemory(int level){
+        super.onTrimMemory(level);
+        if(level>=ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN){
+            release();
+            if(box!=null&&!screenOn){
+                status=null;elapsed=null;play=null;wave=null;detail=null;healthState=null;healthSummary=null;history=null;
+                scroll=null;box=null;page.removeAllViews();
+            }
+        }
+    }
     public void onDestroy(){handler.removeCallbacksAndMessages(null);release();super.onDestroy();}
     void release(){if(mp!=null){mp.release();mp=null;}speed=1f;}
     final Runnable tick=new Runnable(){
@@ -122,7 +143,8 @@ public class Home extends Activity {
         scroll=new ScrollView(this);page.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         box=panel(false);box.setGravity(Gravity.TOP);box.setPadding(dp(18),0,dp(18),dp(44));scroll.addView(box);
         if(screen==0)library();else if(screen==1)player();else if(screen==3)healthPage();else settings();
-        scroll.post(()->scroll.scrollTo(0,y));
+        ScrollView target=scroll;
+        target.post(()->target.scrollTo(0,y));
     }
     void arm(){
         if(checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=PackageManager.PERMISSION_GRANTED){
