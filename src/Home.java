@@ -145,12 +145,15 @@ public class Home extends Activity {
         hint(top,rec?(Watch.mute?"Recording remote audio only":"Local microphone on • independent of call mute"):(sources.isEmpty()?"Select a calling app in Settings":sources)+"   ·   "+(p.getBoolean("live",false)?"Live API":"On this phone"));
         LinearLayout controls=row(top);
         if(rec){btn(controls,"Open call",MINT,()->{selected=Watch.current;if(selected!=null)go(1);});btn(controls,"Stop",RED,()->control("stop"));}
-        else if(running)btn(controls,"Disarm",WHITE,()->control("off"));
+        else if(running)btn(controls,"Disarm",WHITE,()->confirm("Disarm call monitoring?","Callbook will stop watching for Teams and WhatsApp calls until you arm it again.","Disarm",()->control("off")));
         else btn(controls,"Arm recorder",MINT,this::arm);
         if(last.contains("offline"))hint(top,"Call detection is paused. Restore phone audio access. Re-arming alone cannot restart the audio process.");
         if(last.contains("offline")||last.contains("unavailable")){
-            if(AudioRecovery.enabled(this))hint(top,AudioRecovery.detail(this));
-            btn(top,"Recorder health",MINT,()->go(3));
+            if(AudioRecovery.enabled(this)){
+                hint(top,AudioRecovery.detail(this));
+                btn(top,"Retry recovery",MINT,()->{control("retry");toast("Retrying audio recovery…");});
+            }
+            btn(top,"Recorder health",AudioRecovery.enabled(this)?WHITE:MINT,()->go(3));
             btn(top,"Restore audio access",WHITE,this::help);
         }
         if(!running&&p.getBoolean("requested",false))hint(top,"Monitoring paused. Waiting for the recorder to resume.");

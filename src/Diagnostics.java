@@ -10,6 +10,8 @@ final class Diagnostics {
     enum Event {
         ARM("Recorder armed"), START("Listener started"), STOP("Monitoring stopped"),
         RESTART("Listener restarted"), BOOT("Phone restarted"), UPDATE("App updated"),
+        FORCE_STOP("Disarmed after Android force stop"), NOTIF_OFF("Disarmed: notifications or apps off"),
+        REMOVED_TASK("Removed from Recents; staying armed"),
         MEMORY("Android reclaimed memory"), CRASH("App crash"), ANR("App unresponsive"),
         EXIT("Android process ended"), MISSING("Listener and audio engine unavailable"),
         STALL("Audio connection stalled"), INTERRUPTED("Audio connection interrupted"),
@@ -18,6 +20,7 @@ final class Diagnostics {
         SCHEDULE("Health job could not be scheduled"), WATCHDOG("Watchdog attempting recovery"),
         CHECK("Manual recorder check"), RETRY("Automatic recovery requested"),
         MANUAL_RETRY("Manual recovery requested"), BLOCKED("Android blocked listener startup"),
+        RETRY_DEBUG("Retrying: Wireless debugging on"), RETRY_WIFI("Retrying: Wi-Fi connected"),
         AUTO("Dev Mode Tiles recovery enabled"), MANUAL("Manual recovery selected"),
         INSTALL("Install signed Dev Mode Tiles 1.9 or later"), UNBOUND("Dev Mode Tiles connection unavailable"),
         SENT("Sent launcher request to Dev Mode Tiles"), LAUNCHED("Dev Mode Tiles reported launcher success"),
@@ -61,6 +64,12 @@ final class Diagnostics {
         if(millis>0&&millis<1000)return "<1s";
         return (seconds/3600)+"h "+((seconds/60)%60)+"m "+(seconds%60)+"s";
     }
+    static String retryLabel(long millis){
+        long seconds=Math.max(1,(millis+999)/1000);
+        if(seconds<60)return seconds+"s";
+        long mins=(seconds+59)/60;
+        return mins+" min";
+    }
     static long elapsed(long started,long now,long tick,long current,boolean sameBoot){
         if(sameBoot&&tick>=0&&current>=tick)return current-tick;
         return Math.max(0,now-started);
@@ -87,7 +96,7 @@ final class Diagnostics {
     static String report(String encoded,boolean armed,boolean online,boolean automatic,int recoveries,long total,long ongoing,Event... network){
         StringBuilder status=new StringBuilder();
         for(Event value:network)if(value!=null)status.append("\n").append(value.label);
-        return "Callbook 1.8 · Recorder diagnostics\n"+
+        return "Callbook 1.9 · Recorder diagnostics\n"+
             "Monitoring: "+(!armed?"Disarmed":online?"Connected":"Unavailable")+
             "\nRecovery: "+(automatic?"Automatic":"Manual")+
             "\nRecoveries: "+recoveries+

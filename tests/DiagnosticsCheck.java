@@ -46,6 +46,11 @@ public class DiagnosticsCheck {
         check(log.split("\n").length==120&&log.startsWith(time+" "),"ring bound");
         check(!Diagnostics.render(log,120).contains(Event.READY.label),"expired events removed");
         for(Event e:Event.values())check(Diagnostics.render(Diagnostics.add("",time,e,0),1).contains(e.label),"round trip "+e);
+        check(Diagnostics.retryLabel(500).equals("1s"),"retry label sub-second");
+        check(Diagnostics.retryLabel(14_200).equals("15s"),"retry label seconds");
+        check(Diagnostics.retryLabel(60_000).equals("1 min"),"retry label 1m");
+        check(Diagnostics.retryLabel(241_000).equals("5 min"),"retry label ceil minutes");
+        check(Diagnostics.report("",true,true,true,0,0,0).startsWith("Callbook 1.9 "),"report version 1.9");
         System.out.println(passed+" diagnostics checks passed");
     }
 }

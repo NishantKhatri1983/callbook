@@ -70,7 +70,7 @@ public class Watch extends Service {
         c.getSystemService(NotificationManager.class).notify(file==null?2:file.getName().hashCode(),n);
     }
     PendingIntent action(String id){
-        return PendingIntent.getService(this,0,new Intent(this,Watch.class).setAction(id),PendingIntent.FLAG_IMMUTABLE);
+        return PendingIntent.getService(this,id.hashCode(),new Intent(this,Watch.class).setAction(id),PendingIntent.FLAG_IMMUTABLE);
     }
     Notification build(){
         boolean rec=current!=null;
@@ -84,7 +84,7 @@ public class Watch extends Service {
             if(Build.VERSION.SDK_INT>=36)n.getExtras().putBoolean("android.requestPromotedOngoing",true);
             if(prefs(this).getBoolean("mic",true))n.addAction(new Notification.Action.Builder(null,mute?"Enable mic":"Mute here",action("mute")).build());
             n.addAction(new Notification.Action.Builder(null,"Stop recording",action("stop")).build());
-        }else n.addAction(new Notification.Action.Builder(null,"Disarm",action("off")).build());
+        }else n.addAction(new Notification.Action.Builder(null,"Check now",action("check")).build());
         return n.build();
     }
     synchronized void update(String text){
@@ -98,6 +98,16 @@ public class Watch extends Service {
     public int onStartCommand(Intent i,int flags,int id){
         String a=i==null?"resume":i.getAction();
         if("off".equals(a)){off();return START_NOT_STICKY;}
+        if("check".equals(a)){
+            if(running){HealthJob.check(this,false);return START_STICKY;}
+            if(Recovery.requested(this)){AudioRecovery.defer(this,true);a="resume";}
+            else{stopSelf();return START_NOT_STICKY;}
+        }
+        if("retry".equals(a)){
+            if(running){AudioRecovery.request(this,true);synchronized(Link.life){Link.life.notifyAll();}return START_STICKY;}
+            if(Recovery.requested(this)){AudioRecovery.defer(this,true);a="resume";}
+            else{stopSelf();return START_NOT_STICKY;}
+        }
         if("stop".equals(a)||"mute".equals(a)){
             if(current!=null){
                 if("stop".equals(a))skip=true;else mute=!mute;
@@ -111,6 +121,7 @@ public class Watch extends Service {
         channels(this);
         boolean manual="arm".equals(a);
         if(!allowed()||(!manual&&!Recovery.requested(this))){
+            if(!allowed()&&prefs(this).getBoolean("requested",false))Recovery.disarm(this,Event.NOTIF_OFF);
             stopSelf();return START_NOT_STICKY;
         }
         status="Checking recorder";beat=SystemClock.uptimeMillis();
@@ -127,12 +138,14 @@ public class Watch extends Service {
         network=new NetworkHistory(this);
         network.start();
         HealthJob.schedule(this);
+        AudioRecovery.consumePending(this);
         new Thread(this::loop,"CallbookMonitor").start();
         return START_STICKY;
     }
-    void off(){
+    void off(){off(Event.STOP);}
+    void off(Event reason){
         disconnect();
-        Recovery.disarm(this);
+        Recovery.disarm(this,reason);
         stopSelf();
     }
     synchronized void disconnect(){
@@ -169,21 +182,24 @@ public class Watch extends Service {
         }else if(!warned&&now-offlineSince>=15000){
             warned=true;
             update("Audio access offline");
-            Recovery.alert(this,"Callbook cannot detect calls","Tap to restore phone audio access. Callbook will keep checking.");
+            String text=AudioRecovery.enabled(this)
+                ?AudioRecovery.detail(this)+". Callbook retries automatically when Wi-Fi or Wireless debugging returns."
+                :"Tap to restore phone audio access. Callbook will keep checking.";
+            Recovery.alert(this,"Callbook cannot detect calls",text,AudioRecovery.enabled(this));
         }
     }
     void loop(){
         while(running){
             IBinder before=Link.recorder;
             try{
-                if(!allowed()){off();break;}
+                if(!allowed()){off(Event.NOTIF_OFF);break;}
                 connect();
             }catch(Exception ex){
                 if(!running)break;
                 if(offlineSince<0)Log.w("Callbook","Audio link interrupted: "+ex.getClass().getSimpleName());
                 disconnected();
                 // Give the existing supervisor first chance to replace the child.
-                if(SystemClock.uptimeMillis()-offlineSince>=4500&&AudioRecovery.enabled(this)&&!Health.connected())
+                if(SystemClock.uptimeMillis()-offlineSince>=2500&&AudioRecovery.enabled(this)&&!Health.connected())
                     AudioRecovery.request(this,false);
                 synchronized(Link.life){
                     beat=SystemClock.uptimeMillis();
@@ -241,7 +257,10 @@ public class Watch extends Service {
                     out.writeByte(mask());
                 }else if(op==Engine.START){
                     int id=in.readUnsignedByte();
-                    if(id>1||(mask()&(1<<id))==0||!allowed()){out.writeByte(0);return;}
+                    if(id>1||(mask()&(1<<id))==0||!allowed()){
+                        if(!allowed()){out.writeByte(0);off(Event.NOTIF_OFF);return;}
+                        out.writeByte(0);return;
+                    }
                     idleSince=-1;
                     int answer=answer(this,id);
                     if(answer==0){out.writeByte(0);continue;}

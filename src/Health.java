@@ -84,10 +84,11 @@ final class Health {
         p.edit().putLong("session",now).apply();
         event(c,now,manual?Event.ARM:Event.START);
     }
-    static void stopped(Context c){
+    static void stopped(Context c){stopped(c,Event.STOP);}
+    static void stopped(Context c,Event reason){
         finishGap(c,false);
         data(c).edit().remove("session").apply();
-        event(c,System.currentTimeMillis(),Event.STOP);
+        event(c,System.currentTimeMillis(),reason);
     }
     static boolean connected(){
         IBinder b=Link.recorder;
@@ -126,9 +127,9 @@ final class Health {
         NotificationChannel alerts=nm.getNotificationChannel(Watch.DONE);
         boolean canAlert=nm.areNotificationsEnabled()&&alerts!=null&&alerts.getImportance()!=0;
         StringBuilder network=new StringBuilder();
-        if(w!=null)for(Event value:w.networkStatus())if(value!=null)network.append("\n").append(value.label);
+        if(w!=null)for(Event value:w.networkStatus())if(value!=null)network.append("\nCurrent   ").append(value.label);
         return "Listener uptime   "+(w==null?"—":duration(SystemClock.elapsedRealtime()-w.since))+
-            "\nRecovery   "+AudioRecovery.detail(c)+network+
+            "\nLast recovery   "+AudioRecovery.detail(c)+network+
             "\nAudio engine   "+mode(w)+"\nSupervisor   "+supervisor(w)+
             "\nLast response   "+time(w==null?0:w.lastResponse)+
             "\nHealth job   "+(HealthJob.pending(c)?"Scheduled":"Off")+

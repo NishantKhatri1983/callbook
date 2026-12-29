@@ -44,20 +44,29 @@ final class NetworkHistory {
         return value;
     }
     private void updateWifi(){
-        connection=change(connection,wifi.isEmpty()?Event.WIFI_DOWN:Event.WIFI_UP);
+        Event prev=connection;
+        connection=change(prev,wifi.isEmpty()?Event.WIFI_DOWN:Event.WIFI_UP);
+        if(active&&prev==Event.WIFI_DOWN&&connection==Event.WIFI_UP)
+            AudioRecovery.onConditionChanged(app,Event.RETRY_WIFI,2_500L);
     }
     private void updateRoute(NetworkCapabilities caps){
-        route=change(route,caps==null?Event.NONE:Diagnostics.route(
+        Event prev=route;
+        route=change(prev,caps==null?Event.NONE:Diagnostics.route(
             caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
             caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)));
+        if(active&&prev!=null&&prev!=Event.WIFI&&route==Event.WIFI)
+            AudioRecovery.onConditionChanged(app,Event.RETRY_WIFI,2_500L);
     }
     private void updateDebug(){
+        Event prev=debug;
         Event value=Event.DEBUG_UNKNOWN;
         try{
             String setting=Settings.Global.getString(app.getContentResolver(),"adb_wifi_enabled");
             value=Diagnostics.debug(setting);
         }catch(RuntimeException inaccessible){}
-        debug=change(debug,value);
+        debug=change(prev,value);
+        if(active&&prev!=null&&prev!=Event.DEBUG_ON&&debug==Event.DEBUG_ON)
+            AudioRecovery.onConditionChanged(app,Event.RETRY_DEBUG,1_200L);
     }
     @SuppressWarnings("deprecation")
     synchronized void start(){

@@ -86,6 +86,13 @@ public class Check extends Instrumentation {
     void recovery(Context c){
         check(!AudioRecovery.enabled(c),"Manual provider by default");
         check(AudioRecovery.delay(1)==60000&&AudioRecovery.delay(2)==300000&&AudioRecovery.delay(20)==900000,"Bounded retries");
+        check(AudioRecovery.conditionDelay(1200,20000,15000)==1200,"Stabilization delay when cooldown expired");
+        check(AudioRecovery.conditionDelay(1200,3000,15000)==12000,"Cooldown enforced after recent attempt");
+        check(!Recovery.shouldDisarm(ApplicationExitInfo.REASON_USER_REQUESTED,"remove task"),"Swipe from Recents keeps armed");
+        check(!Recovery.shouldDisarm(ApplicationExitInfo.REASON_USER_REQUESTED,"stop local.teamsnote due to finished inst"),"Instrumentation exit keeps armed");
+        check(Recovery.shouldDisarm(ApplicationExitInfo.REASON_USER_REQUESTED,"stop local.teamsnote due to from pid 123 (com.android.settings)"),"Settings force stop disarms");
+        check(Recovery.shouldDisarm(ApplicationExitInfo.REASON_USER_STOPPED,"stop user 0"),"User stop disarms");
+        check(!Recovery.shouldDisarm(ApplicationExitInfo.REASON_OTHER,"o-kill(35)"),"ColorOS system kill keeps armed");
         check(AudioRecovery.reason(3).label.contains("off")&&AudioRecovery.reason(6).label.contains("progress"),"Recovery status codes");
         IBinder original=Link.recorder;
         check(original!=null&&original.isBinderAlive(),"Audio link for recovery test");
@@ -96,6 +103,7 @@ public class Check extends Instrumentation {
             c.startForegroundService(new Intent(service).setAction("arm"));
             await(()->Watch.status.equals("Reconnecting audio"),5,"Retry while missing");
             check(HealthJob.pending(c),"Watchdog scheduled");
+            check(c.getSystemService(android.app.job.JobScheduler.class).getPendingJob(HealthJob.ID).isPersisted(),"Watchdog persisted across reboot");
             check(Health.state(c).equals("Recovering"),"Recovery tile");
             await(()->alert(c)&&Watch.status.equals("Audio access offline"),20,"Offline warning");
             check(Health.state(c).equals("Offline"),"Offline tile");
@@ -149,6 +157,20 @@ public class Check extends Instrumentation {
     void diagnostics(Context c)throws Exception{
         if(!c.getPackageName().equals("local.callbook.diagnosticsqa"))throw new AssertionError("Use isolated diagnostics QA package");
         Health.clearHistory(c);
+        check(!Recovery.shouldDisarm(ApplicationExitInfo.REASON_USER_REQUESTED,"remove task"),"Swipe from Recents keeps armed");
+        check(!Recovery.shouldDisarm(ApplicationExitInfo.REASON_USER_REQUESTED,"stop local.teamsnote due to finished inst"),"Instrumentation exit keeps armed");
+        check(Recovery.shouldDisarm(ApplicationExitInfo.REASON_USER_REQUESTED,"stop local.teamsnote due to from pid 123 (com.android.settings)"),"Settings force stop disarms");
+        check(Recovery.shouldDisarm(ApplicationExitInfo.REASON_USER_STOPPED,"stop user 0"),"User stop disarms");
+        check(!Recovery.shouldDisarm(ApplicationExitInfo.REASON_OTHER,"o-kill(35)"),"ColorOS system kill keeps armed");
+        check(AudioRecovery.conditionDelay(1200,20000,15000)==1200,"Condition delay after cooldown");
+        check(AudioRecovery.conditionDelay(1200,3000,15000)==12000,"Condition delay honors cooldown");
+        check(AudioRecovery.conditionDelay(2500,0,15000)==15000,"Wi-Fi trigger cooldown");
+        check(Diagnostics.retryLabel(500).equals("1s")&&Diagnostics.retryLabel(241000).equals("5 min"),"Retry countdown labels");
+        HealthJob.schedule(c);
+        try{
+            android.app.job.JobInfo j=c.getSystemService(android.app.job.JobScheduler.class).getPendingJob(HealthJob.ID);
+            check(j!=null&&j.isPersisted(),"HealthJob persists across reboot");
+        }finally{HealthJob.cancel(c);}
         SharedPreferences data=Health.data(c);
         data.edit().putString("events","PRIVATE legacy").putString("reason","PRIVATE reason")
             .putString("providerStatus","PRIVATE key").apply();
