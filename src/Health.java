@@ -52,7 +52,21 @@ final class Health {
         Watch w=Watch.self;
         return Diagnostics.report(p.getString("timeline",""),Watch.prefs(c).getBoolean("requested",false),
             w!=null&&w.running&&w.online&&connected()&&!stale(w),AudioRecovery.enabled(c),
-            p.getInt("recoveries",0),p.getLong("total",0),ongoing(c),w==null?new Event[0]:w.networkStatus());
+            p.getInt("recoveries",0),p.getLong("total",0),ongoing(c),w==null?new Event[0]:w.networkStatus())
+            +"\n\nApp process only (excludes shell audio)\nAge: "+(SystemClock.elapsedRealtime()-android.os.Process.getStartElapsedRealtime())+" ms"
+            +"\nCPU since process start: "+android.os.Process.getElapsedCpuTime()+" ms"
+            +"\nCurrent PSS: "+Debug.getPss()+" KiB"
+            +(w==null?"":"\nListener age: "+(SystemClock.elapsedRealtime()-w.since)+" ms"
+                +"\nConnections: "+w.connections+" · Idle packets: "+w.idlePackets)
+            +"\nDevice battery: "+battery(c)+" (whole phone, not app drain)";
+    }
+    private static String battery(Context c){
+        try{
+            BatteryManager manager=c.getSystemService(BatteryManager.class);
+            int level=manager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
+            if(level>=0&&level<=100)return level+"%"+(manager.isCharging()?" charging":"");
+        }catch(RuntimeException ignored){}
+        return "unavailable";
     }
     static synchronized void clearHistory(Context c){
         data(c).edit().remove("timeline").remove("events").remove("reason").remove("lastLoss")
@@ -96,6 +110,7 @@ final class Health {
     }
     static final int STALE_EVENT_MS=42_000, STALE_LEGACY_MS=9_000;
     static long staleMs(Watch w){
+        if(Watch.current!=null)return STALE_LEGACY_MS;
         return w!=null&&(w.features&Engine.MODERN)!=0&&(w.features&Engine.EVENTS)!=0?STALE_EVENT_MS:STALE_LEGACY_MS;
     }
     static boolean stale(Watch w){

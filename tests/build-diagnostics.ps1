@@ -10,5 +10,19 @@ foreach($file in $inputs){
     $source=[IO.File]::ReadAllText($file.FullName)
     [IO.File]::WriteAllText($file.FullName,$source.Replace('local.teamsnote','local.callbook.diagnosticsqa'))
 }
+# Stable selectors only in the isolated test build. Keep production views untouched.
+$labels=@{settings='Settings';arm='Arm recorder';health='Recorder health';share='Share diagnostics';
+    check='Check now';empty='No recordings yet';back=([string][char]0x2039+'  Library')}
+$ids='<resources>'
+$hooks=''
+foreach($name in $labels.Keys){
+    $ids+='<item type="id" name="audit_'+$name+'"/>'
+    $hooks+='if("'+$labels[$name]+'".equals(s))v.setId(R.id.audit_'+$name+');'
+}
+[IO.Directory]::CreateDirectory("$stage\res\values") | Out-Null
+[IO.File]::WriteAllText("$stage\res\values\audit.xml",$ids+'</resources>')
+$homeSource="$stage\src\Home.java"
+$needle='TextView v=new TextView(this);'
+[IO.File]::WriteAllText($homeSource,[IO.File]::ReadAllText($homeSource).Replace($needle,$needle+$hooks))
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$stage\build.ps1" -TestBuild
 exit $LASTEXITCODE

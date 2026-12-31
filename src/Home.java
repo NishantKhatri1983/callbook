@@ -33,7 +33,22 @@ public class Home extends Activity {
     Wave wave;
     float speed=1f;
     String last="",edition="";
-    boolean pending,screenOn;
+    boolean pending,screenOn,stopped;
+    int savedScroll;
+    Bookmark bookmark;
+    static final class Bookmark {
+        final File call;
+        final int position;
+        final float speed;
+        Bookmark(File d,MediaPlayer player,float rate){
+            call=d;speed=rate;position=player.getCurrentPosition();
+        }
+        float restore(File d,MediaPlayer player){
+            if(!call.equals(d))return 1f;
+            if(position>0)player.seekTo(Math.min(position,player.getDuration()),MediaPlayer.SEEK_CLOSEST);
+            return speed; // Setting playback parameters on a prepared player can start playback.
+        }
+    }
     int dp(int d){return Math.round(getResources().getDisplayMetrics().density*d);}
     GradientDrawable bg(int c,int radius){GradientDrawable d=new GradientDrawable();d.setColor(c);d.setCornerRadius(dp(radius));return d;}
     LinearLayout panel(boolean row){
@@ -91,28 +106,28 @@ public class Home extends Activity {
         if(s!=null&&s.matches("[0-9]+-[012]")){selected=new File(Store.root(this),s);if(selected.exists()){go(1);return;}}
         go(0);
     }
-    public void onStart(){super.onStart();if(box==null)render();}
+    public void onStart(){super.onStart();stopped=false;if(box==null)render();}
     public void onResume(){super.onResume();Recovery.restore(this);screenOn=true;if(box==null)render();handler.removeCallbacks(tick);handler.post(tick);}
     public void onPause(){super.onPause();screenOn=false;handler.removeCallbacks(tick);if(mp!=null&&mp.isPlaying())mp.pause();}
     public void onStop(){
-        super.onStop();
+        stopped=true;
         handler.removeCallbacks(tick);
-        release();
-        // Release idle view/waveform allocations when hidden so background Watch keeps minimal RAM.
-        if(box!=null&&!isChangingConfigurations()){
-            status=null;elapsed=null;play=null;wave=null;detail=null;healthState=null;healthSummary=null;history=null;
-            scroll=null;box=null;page.removeAllViews();
+        hidePage();
+        super.onStop();
+    }
+    void hidePage(){
+        if(box==null)return;
+        savedScroll=scroll.getScrollY();
+        if(screen==1&&mp!=null){
+            try{bookmark=new Bookmark(selected,mp,speed);}catch(IllegalStateException unavailable){bookmark=null;}
         }
+        release();
+        status=null;elapsed=null;play=null;wave=null;detail=null;healthState=null;healthSummary=null;history=null;
+        scroll=null;box=null;page.removeAllViews();
     }
     public void onTrimMemory(int level){
         super.onTrimMemory(level);
-        if(level>=ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN){
-            release();
-            if(box!=null&&!screenOn){
-                status=null;elapsed=null;play=null;wave=null;detail=null;healthState=null;healthSummary=null;history=null;
-                scroll=null;box=null;page.removeAllViews();
-            }
-        }
+        if(level>=ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN&&stopped)hidePage();
     }
     public void onDestroy(){handler.removeCallbacksAndMessages(null);release();super.onDestroy();}
     void release(){if(mp!=null){mp.release();mp=null;}speed=1f;}
@@ -130,9 +145,13 @@ public class Home extends Activity {
             handler.postDelayed(this,mp==null?800:220);
         }
     };
-    void go(int n){release();screen=n;tab=0;edition="";render();scroll.scrollTo(0,0);}
+    void go(int n){
+        release();bookmark=null;savedScroll=0;scroll=null;
+        screen=n;tab=0;edition="";render();
+    }
     void render(){
-        int y=scroll==null?0:scroll.getScrollY();revision=Store.version;last=Watch.health();
+        if(stopped||isDestroyed()||isFinishing())return;
+        int y=scroll==null?savedScroll:scroll.getScrollY();revision=Store.version;last=Watch.health();
         page.removeAllViews();status=null;elapsed=null;
         LinearLayout bar=add(page,panel(true),-1,-2,0);bar.setPadding(dp(18),dp(10),dp(18),dp(8));
         if(screen==0){
@@ -222,7 +241,8 @@ public class Home extends Activity {
         }else if(new File(d,"call.m4a").exists()){
             if(mp==null)try{
                 mp=new MediaPlayer();mp.setDataSource(new File(d,"call.m4a").toString());mp.prepare();
-                mp.setOnCompletionListener(m->m.seekTo(0));
+                mp.setOnCompletionListener(m->{if(m==mp)m.seekTo(0);});
+                if(bookmark!=null){speed=bookmark.restore(d,mp);bookmark=null;}
             }catch(Exception e){release();hint(c,"Could not open the saved audio.");}
             if(mp!=null){
                 wave=add(c,new Wave(Store.read(d,"wave")),-1,dp(85),5);
@@ -232,7 +252,7 @@ public class Home extends Activity {
                 btn(actions,"+10 s",WHITE,()->seek(10000));
                 LinearLayout opt=row(c);
                 TextView rate=btn(opt,speed+"×",WHITE,()->{});
-                rate.setOnClickListener(v->{speed=speed>=2?.75f:speed+.25f;rate.setText(speed+"×");if(mp.isPlaying())mp.setPlaybackParams(mp.getPlaybackParams().setSpeed(speed));});
+                rate.setOnClickListener(v->{if(mp==null)return;speed=speed>=2?.75f:speed+.25f;rate.setText(speed+"×");if(mp.isPlaying())mp.setPlaybackParams(mp.getPlaybackParams().setSpeed(speed));});
                 btn(opt,"Export audio",WHITE,()->saveAs(new File(d,"call.m4a"),"audio/mp4"));
             }
             if(!new File(d,"open").exists()){
@@ -655,7 +675,7 @@ public class Home extends Activity {
         });
         btn(actions,"Add tile",WHITE,this::addTile);
         btn(top,"Share diagnostics",WHITE,this::diagnostics);
-        hint(top,"Review a text report before sharing. It includes event times and connectivity changes. No audio, transcripts, addresses or credentials.");
+        hint(top,"Review a text report before sharing. It includes event times, connectivity changes, app CPU time, memory and phone charge. No audio, transcripts, addresses or credentials.");
         recoveryOptions(top);
         btn(top,"Audio access & recovery",WHITE,this::help);
         if(!p.getBoolean("requested",false))btn(top,"Arm recorder",MINT,()->{go(0);arm();});

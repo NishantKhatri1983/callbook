@@ -53,10 +53,13 @@ public class Check extends Instrumentation {
             check((info&Engine.EVENTS)!=0,"Playback callback registered");
             check((info&Engine.SUPERVISED)!=0,"Parent verified");
             check((in.readUnsignedByte()&15)==Engine.IDLE,"Idle before stream");
-            long idle=SystemClock.uptimeMillis();
-            out.writeByte(1);
-            check((in.readUnsignedByte()&15)==Engine.IDLE,"Idle heartbeat");
-            idle=SystemClock.uptimeMillis()-idle;
+            long idle=0;
+            for(int i=0;i<10&&idle<Engine.IDLE_MS-100;i++){
+                long sent=SystemClock.uptimeMillis();
+                out.writeByte(1);
+                check((in.readUnsignedByte()&15)==Engine.IDLE,"Idle heartbeat");
+                idle=SystemClock.uptimeMillis()-sent;
+            }
             report.putLong("idleMs",idle);
             check(idle>=Engine.IDLE_MS-100,"Low frequency fallback");
             AudioTrack track=new AudioTrack.Builder()
@@ -154,8 +157,108 @@ public class Check extends Instrumentation {
             c.stopService(service);
         }
     }
+    void timing(Context c)throws Exception{
+        check(Engine.idleWait(true,0,0)==2500&&Engine.idleWait(true,10000,0)==30000,"Adaptive heartbeat");
+        check(Engine.idleWait(true,20000,170)==170&&Engine.idleWait(false,20000,0)==350,"Grace deadline and polling fallback");
+        check(Watch.policyDue(true,1000)&&!Watch.policyDue(true,999)&&!Watch.policyDue(false,29000),"Active policy checks");
+        for(int id=0;id<2;id++)for(int answer:new int[]{0,2}){
+            String name=" source "+id+" answer "+answer;
+            Watch.guard(c,id,answer==0,answer==2);
+            Watch.Controls controls=new Watch.Controls();
+            check(controls.start(c,id,90000)==answer,"No observed gap"+name);
+            controls.idle(c,true,100000);
+            check(controls.start(c,id,115000)==answer,"Skipping alone preserves controls"+name);
+            check(controls.idle(c,false,120000)&&controls.start(c,id,127999)==answer,"Short gap"+name);
+            controls.idle(c,false,150000);
+            check(controls.start(c,id,158000)==1,"Exact grace boundary"+name);
+            Watch.guard(c,id,answer==0,answer==2);
+            controls.idle(c,false,160000);
+            check(controls.start(c,id,172000)==1,"New call before idle heartbeat"+name);
+            Watch.guard(c,id,answer==0,answer==2);
+            controls.idle(c,false,180000);controls.idle(c,false,187999);
+            check(!controls.idle(c,false,188000)&&Watch.answer(c,id)==1,"Grace timer not reset"+name);
+            Watch.guard(c,id,answer==0,answer==2);
+            controls.idle(c,true,190000);
+            check(!controls.idle(c,false,198000)&&Watch.answer(c,id)==1,"Engine confirmed end"+name);
+        }
+        AudioRecovery.Edge edge=new AudioRecovery.Edge();
+        for(int i=0;i<100;i++)edge.queue(Diagnostics.Event.RETRY_WIFI,5000+i,2500,4000);
+        edge.queue(Diagnostics.Event.RETRY_DEBUG,13000,1200,4000);
+        check(edge.trigger==Diagnostics.Event.RETRY_DEBUG&&edge.due==19000,"One edge after burst with cooldown");
+        edge.clear();check(edge.trigger==null&&edge.due==0,"Clear deferred retry");
+        for(boolean wifi:new boolean[]{true,false})for(boolean debug:new boolean[]{true,false}){
+            Diagnostics.Event[] states={wifi?Diagnostics.Event.WIFI_UP:Diagnostics.Event.WIFI_DOWN,
+                Diagnostics.Event.CELL,debug?Diagnostics.Event.DEBUG_ON:Diagnostics.Event.DEBUG_OFF};
+            check(AudioRecovery.Edge.available(states)==(wifi&&debug),"Current route and debugging "+wifi+" "+debug);
+        }
+        check(AudioRecovery.delay(1)==60000&&AudioRecovery.delay(2)==300000&&AudioRecovery.delay(99)==900000,"Bounded backoff");
+        for(int offset:new int[]{10,120,520,700}){
+            ParcelFileDescriptor[] pair=ParcelFileDescriptor.createSocketPair();
+            try(ParcelFileDescriptor client=pair[0];ParcelFileDescriptor server=pair[1];
+                    Engine.IdleSignal wake=new Engine.IdleSignal(server.getFileDescriptor())){
+                for(int i=0;i<100;i++)wake.signal();
+                wake.await(500);
+                FutureTask<Boolean> wait=new FutureTask<>(()->{
+                    try{wake.await(Engine.IDLE_MS);return false;}catch(EOFException expected){return true;}
+                });
+                new Thread(wait).start();
+                SystemClock.sleep(offset);
+                long start=SystemClock.elapsedRealtime();
+                if(offset==700)android.system.Os.shutdown(server.getFileDescriptor(),android.system.OsConstants.SHUT_RDWR);
+                else client.close();
+                check(wait.get(2,TimeUnit.SECONDS),"Listener close during quiet wait "+offset);
+                report.putLong("releaseMs"+offset,SystemClock.elapsedRealtime()-start);
+            }
+        }
+        ParcelFileDescriptor[] pair=ParcelFileDescriptor.createSocketPair();
+        try(ParcelFileDescriptor client=pair[0];ParcelFileDescriptor server=pair[1]){
+            Watch.Stream input=new Watch.Stream(client.getFileDescriptor());input.active=true;
+            new FileOutputStream(server.getFileDescriptor()).write(42);
+            check(input.read()==42,"Active frame delivered");
+            // Match a real active session. Idle tests above deliberately hold no wake lock.
+            PowerManager.WakeLock lock=c.getSystemService(PowerManager.class)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"Callbook:qaActive");
+            lock.acquire(12000);
+            long start=SystemClock.elapsedRealtime(),up=SystemClock.uptimeMillis();
+            try{input.read(new byte[1]);throw new AssertionError("Stall not detected");}
+            catch(java.net.SocketTimeoutException expected){
+                long awake=SystemClock.uptimeMillis()-up,elapsed=SystemClock.elapsedRealtime()-start;
+                report.putLong("stallAwakeMs",awake);report.putLong("stallElapsedMs",elapsed);
+                report.putLong("stallSuspendMs",elapsed-awake);
+                check(awake>=Engine.ACTIVE_MS-100&&awake<9000,"Active read timeout "+awake+" ms awake, "+elapsed+" ms elapsed");
+            }finally{if(lock.isHeld())lock.release();}
+        }
+    }
+    void bookmark(Context c)throws Exception{
+        Store.Session ss=new Store.Session(c,1,false);
+        try{
+            byte[] silence=new byte[6400];
+            for(int i=0;i<40;i++)ss.block(silence);
+            CountDownLatch done=new CountDownLatch(1);
+            ss.end(done::countDown);check(done.await(20,TimeUnit.SECONDS),"Synthetic audio saved");
+            verifyShare(c,ss.dir);
+            String file=new File(ss.dir,"call.m4a").getPath();
+            Home.Bookmark mark;
+            MediaPlayer player=new MediaPlayer();
+            try{
+                player.setDataSource(file);player.prepare();
+                player.seekTo(2100,MediaPlayer.SEEK_CLOSEST);
+                await(()->Math.abs(player.getCurrentPosition()-2100)<150,3,"Initial seek");
+                mark=new Home.Bookmark(ss.dir,player,1.75f);
+            }finally{player.release();}
+            MediaPlayer restored=new MediaPlayer();
+            try{
+                restored.setDataSource(file);restored.prepare();
+                check(mark.restore(c.getFilesDir(),restored)==1f&&restored.getCurrentPosition()==0,"Other recordings start fresh");
+                check(mark.restore(ss.dir,restored)==1.75f,"Restore speed");
+                await(()->Math.abs(restored.getCurrentPosition()-2100)<150,3,"Restore position");
+                check(!restored.isPlaying(),"Remains paused");
+            }finally{restored.release();}
+        }finally{Store.remove(ss.dir);}
+    }
     void diagnostics(Context c)throws Exception{
         if(!c.getPackageName().equals("local.callbook.diagnosticsqa"))throw new AssertionError("Use isolated diagnostics QA package");
+        timing(c);bookmark(c);
         Health.clearHistory(c);
         check(!Recovery.shouldDisarm(ApplicationExitInfo.REASON_USER_REQUESTED,"remove task"),"Swipe from Recents keeps armed");
         check(!Recovery.shouldDisarm(ApplicationExitInfo.REASON_USER_REQUESTED,"stop local.teamsnote due to finished inst"),"Instrumentation exit keeps armed");
@@ -168,6 +271,8 @@ public class Check extends Instrumentation {
         check(Health.staleMs(null)==9_000,"Legacy stale threshold");
         check(Engine.IDLE_MS==30_000&&Engine.RECV_MS==40_000&&Health.STALE_EVENT_MS>Engine.RECV_MS,"Heartbeat timeout chain");
         check(Diagnostics.retryLabel(500).equals("1s")&&Diagnostics.retryLabel(241000).equals("5 min"),"Retry countdown labels");
+        c.getSystemService(android.app.job.JobScheduler.class).schedule(new android.app.job.JobInfo.Builder(
+            HealthJob.ID,new ComponentName(c,HealthJob.class)).setPeriodic(900000).build());
         HealthJob.schedule(c);
         try{
             android.app.job.JobInfo j=c.getSystemService(android.app.job.JobScheduler.class).getPendingJob(HealthJob.ID);
@@ -192,6 +297,7 @@ public class Check extends Instrumentation {
         Health.finishGap(c,true);
         check(data.getInt("recoveries",0)==1&&data.getLong("total",0)>=5000,"Recovery counted once");
         String snapshot=Health.report(c);
+        check(snapshot.contains("Current PSS:")&&snapshot.contains("CPU since process start:")&&snapshot.contains("whole phone"),"Process snapshot scope");
         check(!snapshot.contains("PRIVATE")&&snapshot.contains("Monitoring restored"),"Report excludes free text");
         Health.event(c,Diagnostics.Event.RETRY);
         Intent share=Home.shareReport(snapshot);

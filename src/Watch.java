@@ -209,6 +209,52 @@ public class Watch extends Service {
             }
         }
     }
+    volatile long idlePackets,connections;
+    static final class Controls {
+        private long since=-1;
+        private boolean skipping;
+        boolean idle(Context c,boolean skipped,long now){
+            if(skipped){skipping=true;since=-1;return false;}
+            if(prefs(c).contains("guardSource")){
+                if(since<0)since=now;
+                // SKIPPING -> IDLE confirms the engine already waited its grace period.
+                if(skipping||now-since>=Engine.GRACE)guard(c,0,false,false);
+            }
+            skipping=false;
+            if(prefs(c).contains("guardSource"))return true;
+            since=-1;
+            return false;
+        }
+        int start(Context c,int id,long now){
+            if(since>=0&&now-since>=Engine.GRACE)guard(c,0,false,false);
+            since=-1;skipping=false;
+            return answer(c,id);
+        }
+    }
+    // The transferred socket has a long idle timeout. Bound every active read,
+    // including partial PCM frames, without changing the owner's socket options.
+    static final class Stream extends FilterInputStream {
+        final android.system.StructPollfd[] poll;
+        boolean active;
+        Stream(FileDescriptor fd){
+            super(new FileInputStream(fd));
+            poll=new android.system.StructPollfd[]{Engine.readable(fd)};
+        }
+        void waitForData(int timeout)throws IOException{
+            try{
+                if(android.system.Os.poll(poll,timeout)==0)throw new java.net.SocketTimeoutException("Audio stalled");
+            }catch(android.system.ErrnoException e){throw new IOException(e);}
+        }
+        public int read()throws IOException{
+            if(active)waitForData(Engine.ACTIVE_MS);
+            return in.read();
+        }
+        public int read(byte[] b,int off,int len)throws IOException{
+            if(active&&len>0)waitForData(Engine.ACTIVE_MS);
+            return in.read(b,off,len);
+        }
+    }
+    static boolean policyDue(boolean active,long elapsed){return elapsed>=(active?1000:Engine.IDLE_MS);}
     void connect()throws Exception{
         Store.Session session=null;
         boolean interrupted=true;int blocks=0;boolean gap=false;
@@ -217,19 +263,26 @@ public class Watch extends Service {
             if(!running)return;
             // Receive timeout is configured before transfer by the descriptor owner.
             DataOutputStream out=new DataOutputStream(new FileOutputStream(s.getFileDescriptor()));
-            DataInputStream in=new DataInputStream(new FileInputStream(s.getFileDescriptor()));
+            Stream stream=new Stream(s.getFileDescriptor());
+            DataInputStream in=new DataInputStream(stream);
+            Controls controls=new Controls();
             out.writeByte(mask()|Engine.TELEMETRY);
-            byte[] pcm=null;long checked=0,idleSince=-1;
+            byte[] pcm=null;long checked=0;
             while(running){
                 int packet=in.readUnsignedByte();if(!running)return;
                 int op=packet&15;
                 beat=SystemClock.uptimeMillis();
                 lastResponse=System.currentTimeMillis();
-                if(beat-checked>30_000){
+                if(policyDue(session!=null,beat-checked)){
                     checked=beat;
                     if(!allowed()){off(Event.NOTIF_OFF);return;}
+                    if(session!=null){
+                        if((mask()&(1<<source))==0)return;
+                        if(!mute&&!prefs(this).getBoolean("mic",true)){mute=true;update("Remote only");}
+                    }
                 }
                 if(op==Engine.READY){
+                    connections++;
                     int info=in.readUnsignedByte();
                     supported=info&3;
                     features=info&~3;
@@ -249,21 +302,19 @@ public class Watch extends Service {
                     }
                     String state=ready();
                     if(!state.equals(status))update(state);
-                    if(op==Engine.SKIPPING)idleSince=beat-Engine.GRACE;
-                    else if(prefs(this).contains("guardSource")){
-                        if(idleSince<0)idleSince=beat;
-                        if(beat-idleSince>=Engine.GRACE)guard(this,0,false,false);
-                    }
-                    out.writeByte(mask());
+                    idlePackets++;
+                    boolean guarded=controls.idle(this,op==Engine.SKIPPING,SystemClock.elapsedRealtime());
+                    out.writeByte(mask()|(guarded?Engine.GUARD_PENDING:0));
                 }else if(op==Engine.START){
+                    stream.active=true;
                     int id=in.readUnsignedByte();
                     if(id>1||(mask()&(1<<id))==0||!allowed()){
                         if(!allowed()){out.writeByte(0);off(Event.NOTIF_OFF);return;}
                         out.writeByte(0);return;
                     }
-                    idleSince=-1;
-                    int answer=answer(this,id);
-                    if(answer==0){out.writeByte(0);continue;}
+                    checked=beat;
+                    int answer=controls.start(this,id,SystemClock.elapsedRealtime());
+                    if(answer==0){out.writeByte(0);stream.active=false;continue;}
                     lock=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"Callbook:active");
                     lock.acquire(8*3600000L);
                     source=id;route=Engine.LABEL[id];skip=false;mute=answer==2;
@@ -283,6 +334,7 @@ public class Watch extends Service {
                     if(!gap){gap=true;qa(this,"Voice playback stopped • waiting for teardown");}
                     out.writeByte(skip?0:mute?2:1);
                 }else if(op==Engine.END){
+                    stream.active=false;
                     closeSession(session,false);session=null;
                     if(!skip&&prefs(this).getInt("guardSource",-1)==source)guard(this,source,false,false);
                     update(ready());

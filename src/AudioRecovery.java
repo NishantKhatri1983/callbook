@@ -18,11 +18,26 @@ final class AudioRecovery implements ServiceConnection {
     private static long next,lastAttempt;
     private static boolean pendingManual;
     private static Runnable pendingTrigger;
+    static final class Edge {
+        Event trigger;
+        long due;
+        void queue(Event value,long now,long stabilize,long last){
+            trigger=value;
+            due=Math.max(due,now+conditionDelay(stabilize,now-last,TRIGGER_COOLDOWN));
+        }
+        void clear(){trigger=null;due=0;}
+        static boolean available(Event[] states){
+            if(states.length!=3||states[2]==Event.DEBUG_OFF||states[0]==Event.WIFI_DOWN)return false;
+            return states[0]==Event.WIFI_UP||states[1]==Event.WIFI;
+        }
+    }
+    private static final Edge pending=new Edge();
+    private final boolean triggered;
     private final Context app;
     private boolean bound;
     private final Runnable timeout=()->finish(Event.TIMEOUT,false);
 
-    private AudioRecovery(Context c){app=c.getApplicationContext();}
+    private AudioRecovery(Context c,boolean triggered){app=c.getApplicationContext();this.triggered=triggered;}
     static ComponentName provider(Context c){
         PackageManager pm=c.getPackageManager();
         try{
@@ -42,7 +57,7 @@ final class AudioRecovery implements ServiceConnection {
     }
     static boolean enabled(Context c){return Watch.prefs(c).getBoolean("tilesRecovery",false);}
     static long retryInMs(){
-        long remain=next-SystemClock.elapsedRealtime();
+        long remain=(pending.trigger==null?next:pending.due)-SystemClock.elapsedRealtime();
         return remain>0?remain:0;
     }
     static String detail(Context c){
@@ -78,43 +93,57 @@ final class AudioRecovery implements ServiceConnection {
             request(app,true);
         });
     }
-    /** Trigger an immediate recovery when Wi-Fi or Wireless debugging becomes available again. */
+    private static void clearTrigger(){
+        if(pendingTrigger!=null)main.removeCallbacks(pendingTrigger);
+        pendingTrigger=null;pending.clear();
+    }
+    // Main thread only. Coalesce transitions while a request is in flight. A
+    // failure drains one edge, success and explicit cancellation discard it.
     static void onConditionChanged(Context c,Event trigger,long stabilizeMs){
         Context app=c.getApplicationContext();
         main.post(()->{
-            if(Watch.self==null||!Watch.self.running||!enabled(app)||Health.connected()
-                    ||!Watch.prefs(app).getBoolean("requested",false)||active!=null)return;
-            if(pendingTrigger!=null)main.removeCallbacks(pendingTrigger);
-            long wait=conditionDelay(stabilizeMs,SystemClock.elapsedRealtime()-lastAttempt,TRIGGER_COOLDOWN);
-            pendingTrigger=()->{
-                pendingTrigger=null;
-                if(Watch.self==null||!Watch.self.running||!enabled(app)||Health.connected()
-                        ||!Watch.prefs(app).getBoolean("requested",false)||active!=null)return;
-                failures=0;next=0;
-                Health.event(app,trigger);
-                synchronized(Link.life){Link.life.notifyAll();}
-                request(app,false);
-            };
-            main.postDelayed(pendingTrigger,wait);
+            Watch w=Watch.self;
+            if(w==null||!w.running||!enabled(app)||Health.connected()
+                    ||!Watch.prefs(app).getBoolean("requested",false))return;
+            pending.queue(trigger,SystemClock.elapsedRealtime(),stabilizeMs,lastAttempt);
+            scheduleTrigger(app);
         });
+    }
+    private static void scheduleTrigger(Context app){
+        if(active!=null||pending.trigger==null)return;
+        if(pendingTrigger!=null)main.removeCallbacks(pendingTrigger);
+        pendingTrigger=()->{
+            pendingTrigger=null;
+            if(active!=null)return;
+            Event trigger=pending.trigger;
+            clearTrigger();
+            if(trigger!=null)begin(app,false,trigger);
+        };
+        main.postDelayed(pendingTrigger,Math.max(0,pending.due-SystemClock.elapsedRealtime()));
     }
     static void request(Context c,boolean manual){
         Context app=c.getApplicationContext();
-        main.post(()->{
-            if(active!=null||!enabled(app)||Health.connected()||!Watch.prefs(app).getBoolean("requested",false)
-                    ||!Recovery.allowed(app)||!Recovery.requested(app))return;
-            if(Watch.self==null||!Watch.self.running){
-                if(manual)pendingManual=true;
-                return;
-            }
-            if(!manual&&SystemClock.elapsedRealtime()<next)return;
-            if(pendingTrigger!=null){main.removeCallbacks(pendingTrigger);pendingTrigger=null;}
-            lastAttempt=SystemClock.elapsedRealtime();
-            AudioRecovery op=new AudioRecovery(app);
-            active=op;
-            Health.event(app,manual?Event.MANUAL_RETRY:Event.RETRY);
-            op.start();
-        });
+        main.post(()->begin(app,manual,null));
+    }
+    private static void begin(Context app,boolean manual,Event trigger){
+        if(active!=null||!enabled(app)||Health.connected()||!Watch.prefs(app).getBoolean("requested",false)
+                ||!Recovery.allowed(app)||!Recovery.requested(app))return;
+        Watch w=Watch.self;
+        if(w==null||!w.running){
+            if(manual)pendingManual=true;
+            return;
+        }
+        if(trigger!=null){
+            if(!Edge.available(w.networkStatus()))return;
+            Health.event(app,trigger);
+            synchronized(Link.life){Link.life.notifyAll();}
+        }else if(!manual&&(SystemClock.elapsedRealtime()<next||pending.trigger!=null))return;
+        clearTrigger();
+        lastAttempt=SystemClock.elapsedRealtime();
+        AudioRecovery op=new AudioRecovery(app,trigger!=null);
+        active=op;
+        Health.event(app,manual?Event.MANUAL_RETRY:Event.RETRY);
+        op.start();
     }
     private void start(){
         ComponentName service=provider(app);
@@ -129,6 +158,7 @@ final class AudioRecovery implements ServiceConnection {
         if(Watch.self==null||!Watch.self.running||!enabled(app)||!Watch.prefs(app).getBoolean("requested",false)||!Recovery.allowed(app)||Health.connected()){
             cancel();return;
         }
+        if(triggered&&!Edge.available(Watch.self.networkStatus())){finish(Event.PORT,false);return;}
         Message msg=Message.obtain(null,1);
         msg.replyTo=new Messenger(new Handler(Looper.getMainLooper(),reply->{
             if(active!=this)return true;
@@ -160,14 +190,14 @@ final class AudioRecovery implements ServiceConnection {
         Context app=c.getApplicationContext();
         main.post(()->{
             failures=0;next=0;pendingManual=false;
-            if(pendingTrigger!=null){main.removeCallbacks(pendingTrigger);pendingTrigger=null;}
+            clearTrigger();
             if(active!=null)active.finish(Event.VERIFIED,true);
             else Health.data(app).edit().remove("providerStatus").apply();
         });
     }
     static void cancel(){
         if(Looper.myLooper()!=Looper.getMainLooper()){main.post(AudioRecovery::cancel);return;}
-        if(pendingTrigger!=null){main.removeCallbacks(pendingTrigger);pendingTrigger=null;}
+        clearTrigger();
         pendingManual=false;
         if(active!=null){Health.event(active.app,Event.CANCELLED);active.release();}
         failures=0;next=0;lastAttempt=0;
@@ -187,8 +217,10 @@ final class AudioRecovery implements ServiceConnection {
         SharedPreferences p=Health.data(app);
         Health.event(app,result);
         p.edit().putString("providerStatus",result.label).apply();
+        if(!success)scheduleTrigger(app);
         if(!success&&Watch.self!=null&&Watch.self.warned){
-            String msg=result.label+". Next retry in "+Diagnostics.retryLabel(wait)+". Callbook retries automatically when Wi-Fi or Wireless debugging returns.";
+            String msg=result.label+(pending.trigger==null?". Next retry in "+Diagnostics.retryLabel(wait)+".":". Rechecking connectivity.")
+                +" Callbook retries automatically when Wi-Fi or Wireless debugging returns.";
             Recovery.alert(app,"Callbook cannot detect calls",msg,true);
         }
     }

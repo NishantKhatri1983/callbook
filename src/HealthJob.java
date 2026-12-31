@@ -11,7 +11,8 @@ public class HealthJob extends JobService {
         return c.getSystemService(JobScheduler.class).getPendingJob(ID)!=null;
     }
     static void schedule(Context c){
-        if(pending(c))return;
+        JobInfo existing=c.getSystemService(JobScheduler.class).getPendingJob(ID);
+        if(existing!=null&&existing.isPersisted())return;
         JobInfo job=new JobInfo.Builder(ID,new ComponentName(c,HealthJob.class))
             .setPeriodic(15*60_000L).setPersisted(true).build();
         try{

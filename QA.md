@@ -87,3 +87,11 @@ adb uninstall local.callbook.diagnosticsqa
 ~~~
 
 Check that each assertion passes and the instrumentation result is -1. On the signed app, inspect Recorder health while armed, confirm Wi-Fi and mobile route changes during an authorized network switch, and review a report before cancelling the chooser. Verify the history stays unchanged after Disarm while network status changes. Never send a real report as a test.
+
+## 1.11 reliability checks
+
+Run the isolated diagnostics build above with the offline API 33 TinyDroid plan in tests/health-plan.json. It uses test-only view IDs for assertions across six background and foreground cycles. Verify Library, Settings and Recorder health, inspect the comparison alerts, and keep network, audio output and capture off.
+
+The isolated instrumented suite also exercises socket closure during long idle waits, callback coalescing, an active read timeout under a bounded wake lock, Stop and Mute at the grace boundary for each source, network edge coalescing, watchdog replacement, synthetic AAC seeking and read-only sharing. Check awake and elapsed timeout measurements separately. The suite does not start a shell engine, use a real call or send audio.
+
+On a dedicated test profile, also verify that losing the listener while idle allows one replacement capture, notification revocation during a call stops recording, and an unsuccessful recovery followed by a connectivity change schedules one eligible retry. Check explicit Disarm, manual recovery and failure backoff. Test a short call immediately after reconnect. Use consenting participants only. During a long playback session, background and return via share and export. Check the paused position, speed and scroll offset. Change recordings and verify that the old position is discarded.

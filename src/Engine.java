@@ -2,6 +2,8 @@ package local.teamsnote;
 import android.media.*;
 import android.net.*;
 import android.os.SystemClock;
+import android.os.ParcelFileDescriptor;
+import android.system.*;
 import java.io.*;
 import java.lang.reflect.Method;
 import java.util.*;
@@ -28,29 +30,62 @@ public final class Engine {
         }
         return MODERN|(events?EVENTS:0)|(supervisedCache?SUPERVISED:0);
     }
+    static final int GUARD_PENDING=4, ACTIVE_MS=6500;
+    static int idleWait(boolean events,long age,long remaining){
+        int base=!events?350:age<10_000?SKIP_MS:IDLE_MS;
+        return remaining>0?(int)Math.min(base,remaining):base;
+    }
+    static StructPollfd readable(FileDescriptor fd){
+        StructPollfd p=new StructPollfd();
+        p.fd=fd;p.events=(short)OsConstants.POLLIN;
+        return p;
+    }
+    // One outstanding byte at most. A peer close and a playback change both wake poll.
+    static final class IdleSignal implements AutoCloseable {
+        final ParcelFileDescriptor[] pipe=ParcelFileDescriptor.createPipe();
+        final StructPollfd[] events;
+        final byte[] token={1};
+        boolean signalled,closed;
+        IdleSignal(FileDescriptor peer)throws IOException{
+            events=new StructPollfd[]{readable(peer),readable(pipe[0].getFileDescriptor())};
+        }
+        synchronized void signal(){
+            if(closed||signalled)return;
+            try{Os.write(pipe[1].getFileDescriptor(),token,0,1);signalled=true;}
+            catch(Exception failure){close();}
+        }
+        void await(int timeout)throws Exception{
+            if(Os.poll(events,timeout)==0)return;
+            // No further client input is valid until the next server packet.
+            if(events[0].revents!=0)throw new EOFException("Listener disconnected");
+            synchronized(this){
+                if(closed||!signalled||Os.read(pipe[0].getFileDescriptor(),token,0,1)!=1)
+                    throw new IOException("Playback signal unavailable");
+                signalled=false;
+            }
+        }
+        public synchronized void close(){
+            closed=true;
+            for(ParcelFileDescriptor end:pipe)try{end.close();}catch(IOException ignored){}
+        }
+    }
     static final class Changes extends AudioManager.AudioPlaybackCallback implements AutoCloseable {
         final android.os.HandlerThread thread=new android.os.HandlerThread("PlaybackChanges");
-        boolean registered,changed;
-        Changes(){
+        final IdleSignal wake;
+        boolean registered;
+        Changes(FileDescriptor peer)throws IOException{
+            wake=new IdleSignal(peer);
             thread.start();
             try{
                 audio.registerAudioPlaybackCallback(this,new android.os.Handler(thread.getLooper()));
                 registered=true;
             }catch(RuntimeException unavailable){thread.quitSafely();}
         }
-        public synchronized void onPlaybackConfigChanged(List<AudioPlaybackConfiguration> ignored){
-            changed=true;
-            notifyAll();
-        }
-        synchronized void awaitChange(int timeoutMs)throws InterruptedException{
-            // Latch changes during detect and the socket exchange. Recheck if a callback was lost.
-            if(!changed)wait(registered?timeoutMs:350);
-            changed=false;
-        }
+        public void onPlaybackConfigChanged(List<AudioPlaybackConfiguration> ignored){wake.signal();}
         public void close(){
             try{if(registered)audio.unregisterAudioPlaybackCallback(this);}
             catch(RuntimeException ignored){}
-            finally{thread.quitSafely();}
+            finally{thread.quitSafely();wake.close();}
         }
     }
     static int uid(String name) throws Exception {
@@ -104,7 +139,7 @@ public final class Engine {
                     android.os.ParcelFileDescriptor[] pair=android.os.ParcelFileDescriptor.createSocketPair();
                     android.system.Os.setsockoptTimeval(pair[0].getFileDescriptor(),android.system.OsConstants.SOL_SOCKET,android.system.OsConstants.SO_RCVTIMEO,android.system.StructTimeval.fromMillis(RECV_MS));
                     reply.writeNoException();pair[0].writeToParcel(reply,android.os.Parcelable.PARCELABLE_WRITE_RETURN_VALUE);
-                    new Thread(()->runSession(pair[1]),"CallbookCapture").start();
+                    handover(pair[1]);
                     return true;
                 }catch(Exception ex){throw new IllegalStateException(ex);}
             }
@@ -145,22 +180,39 @@ public final class Engine {
             }catch(Exception ex){ex.printStackTrace();SystemClock.sleep(10000);}
         }
     }
-    static synchronized void runSession(android.os.ParcelFileDescriptor s){
-        try(android.os.ParcelFileDescriptor fd=s){
-            android.system.Os.setsockoptTimeval(fd.getFileDescriptor(),android.system.OsConstants.SOL_SOCKET,android.system.OsConstants.SO_RCVTIMEO,android.system.StructTimeval.fromMillis(4000));
-            for(int i=0;i<2;i++)ids[i]=uid(APPS[i]);
-            serve(new DataInputStream(new FileInputStream(fd.getFileDescriptor())),new DataOutputStream(new FileOutputStream(fd.getFileDescriptor())));
-        }catch(Exception ex){System.out.println("Session ended "+ex);}
+    private static final Object ownerLock=new Object(),captureLock=new Object();
+    private static ParcelFileDescriptor latest;
+    static void handover(ParcelFileDescriptor next){
+        synchronized(ownerLock){
+            if(latest!=null)try{Os.shutdown(latest.getFileDescriptor(),OsConstants.SHUT_RDWR);}
+                catch(ErrnoException ignored){}
+            latest=next;
+        }
+        new Thread(()->runSession(next),"CallbookCapture").start();
     }
-    static void serve(DataInputStream in, DataOutputStream out)throws Exception{
-        int request=in.readUnsignedByte();
-        boolean extended=(request&TELEMETRY)!=0;
-        int mask=request&3;
-        try(Changes changes=new Changes()){
-            serve(in,out,mask,extended,changes);
+    static void runSession(ParcelFileDescriptor fd){
+        // Only one thread owns audio. A replacement can interrupt a blocked socket
+        // without racing descriptor reuse or waiting for the capture lock.
+        synchronized(captureLock){
+            try{
+                synchronized(ownerLock){if(fd!=latest)return;}
+                FileDescriptor peer=fd.getFileDescriptor();
+                Os.setsockoptTimeval(peer,OsConstants.SOL_SOCKET,OsConstants.SO_RCVTIMEO,StructTimeval.fromMillis(4000));
+                for(int i=0;i<2;i++)ids[i]=uid(APPS[i]);
+                DataInputStream in=new DataInputStream(new FileInputStream(peer));
+                int request=in.readUnsignedByte();
+                try(Changes changes=new Changes(peer)){
+                    serve(in,new DataOutputStream(new FileOutputStream(peer)),request&3,(request&TELEMETRY)!=0,changes);
+                }
+            }catch(Exception ex){System.out.println("Session ended "+ex);}
+            finally{
+                synchronized(ownerLock){if(fd==latest)latest=null;}
+                try{fd.close();}catch(IOException ignored){}
+            }
         }
     }
     static void serve(DataInputStream in,DataOutputStream out,int mask,boolean extended,Changes changes)throws Exception{
+        long connected=SystemClock.elapsedRealtime(),guardDeadline=0;
         int supported=(ids[0]>=10000?1:0)|(ids[1]>=10000?2:0);
         // A live socket alone does not prove that playback queries still work.
         int id=detect(mask);
@@ -169,8 +221,9 @@ public final class Engine {
         long skippedAt=0;
         while(mask!=0){
             if(id<0){
-                if(SystemClock.elapsedRealtime()-skippedAt>GRACE)skip=-1;
+                if(SystemClock.elapsedRealtime()-skippedAt>=GRACE)skip=-1;
             }else if(id!=skip){
+                guardDeadline=0;
                 out.writeByte(START);out.writeByte(id);
                 int answer=in.readUnsignedByte();
                 boolean stopped;
@@ -181,8 +234,13 @@ public final class Engine {
                 skip=stopped?id:-1;skippedAt=SystemClock.elapsedRealtime();
             }else skippedAt=SystemClock.elapsedRealtime();
             out.writeByte((skip<0?IDLE:SKIPPING)|(extended?capabilities(changes.registered):0));
-            int next=in.readUnsignedByte()&3;
-            if(next!=0&&mask==next)changes.awaitChange(skip<0?IDLE_MS:SKIP_MS);
+            int reply=in.readUnsignedByte(),next=reply&3;
+            long now=SystemClock.elapsedRealtime();
+            if((reply&GUARD_PENDING)==0||skip>=0)guardDeadline=0;
+            else if(guardDeadline==0||guardDeadline<=now)guardDeadline=now+GRACE;
+            long remaining=skip>=0?Math.min(SKIP_MS,Math.max(1,skippedAt+GRACE-now)):guardDeadline-now;
+            // A short check only while reconnecting or waiting out per-call controls.
+            if(next!=0&&mask==next)changes.wake.await(idleWait(changes.registered,now-connected,remaining));
             mask=next;
             if(mask!=0)id=detect(mask);
         }
