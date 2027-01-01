@@ -20,6 +20,7 @@ final class AudioRecovery implements ServiceConnection {
     private static Runnable expiry;
     private static volatile long next;
     private static long lastAttempt;
+    private static long lastResumeAt=-1;
     private static boolean pendingManual;
     private static Runnable pendingTrigger;
     static final class Edge {
@@ -34,9 +35,11 @@ final class AudioRecovery implements ServiceConnection {
             return Diagnostics.wifiCandidate(states);
         }
         static boolean available(Event trigger,Event[] states){
-            // Dev Mode alone verifies a user-started, authorized timed test.
-            // This request cannot start or extend a test or change any switches.
-            if(trigger==Event.RETRY_MOBILE)return states.length>=3&&states[1]==Event.CELL&&states[0]!=Event.WIFI_UP;
+            if(AccessState.switchesOff(states))return false;
+            if(trigger==Event.RETRY_MOBILE)return AccessState.cellular(states);
+            if(trigger==Event.LOCAL_RETRY)return MobileAccess.available(states);
+            if(trigger==Event.RETRY_BUSY||trigger==Event.BRIDGE_READY||trigger==Event.RETRY_RESTORE||trigger==Event.RETRY_DEBUG)
+                return available(states)||MobileAccess.available(states);
             return available(states);
         }
     }
@@ -45,6 +48,10 @@ final class AudioRecovery implements ServiceConnection {
     private final Context app;
     private int providerUid=-1;
     private boolean bound;
+    private boolean checking;
+    private long sentAt=-1;
+    private boolean changedRoute;
+    private final Runnable accessTimeout=()->afterCheck(false);
     private final Runnable timeout=()->finish(Event.TIMEOUT,false);
 
     private AudioRecovery(Context c,Event trigger){app=c.getApplicationContext();this.trigger=trigger;}
@@ -99,10 +106,14 @@ final class AudioRecovery implements ServiceConnection {
     }
     static void resume(Context c){
         Context app=c.getApplicationContext();
+        long now=SystemClock.elapsedRealtime();
+        if(AccessState.duplicateRestore(lastResumeAt,now,paused()))return;
         // Restore is only a release of the hold. Require a fresh handshake for Armed.
         Health.event(app,Event.RESUME);
         // Ignore a late reply to any request sent before the hold was released.
         cancel();
+        lastResumeAt=now;
+        MobileAccess.changed();
         if(Health.connected()){
             Health.data(app).edit().remove("providerStatus").apply();
             Watch.refreshStatus();
@@ -130,7 +141,10 @@ final class AudioRecovery implements ServiceConnection {
         if(paused()||Health.connected()||!enabled(app)||!Recovery.allowed(app)||!Recovery.requested(app)
                 ||(lastHint==id&&now-lastHintAt<30000))return false;
         if(w==null){Recovery.restore(app);return false;}
-        if(!w.running||!Edge.available(w.networkStatus()))return false;
+        if(!w.running||!Edge.available(Event.BRIDGE_READY,w.networkStatus())){
+            if(w.running)MobileAccess.check(app);
+            return false;
+        }
         lastHint=id;lastHintAt=now;
         bridgeStarted=now;
         Health.event(app,Event.BRIDGE_READY);
@@ -164,7 +178,7 @@ final class AudioRecovery implements ServiceConnection {
         Watch.prefs(c).edit().putBoolean("tilesRecovery",enable).apply();
         Health.data(c).edit().remove("providerStatus").apply();
         Health.event(c,System.currentTimeMillis(),enable?Event.AUTO:Event.MANUAL);
-        if(enable)request(c,true);
+        if(enable){MobileAccess.check(c);request(c,true);}
         Watch.refreshStatus();
         HealthSignal.changed(c);
     }
@@ -203,8 +217,12 @@ final class AudioRecovery implements ServiceConnection {
                 resume(app);
             }
             if(pending.trigger==Event.BRIDGE_READY||pending.trigger==Event.RETRY_BUSY)return;
-            if(pending.trigger==Event.RETRY_RESTORE&&trigger!=Event.RETRY_MOBILE)return;
-            pending.queue(trigger,SystemClock.elapsedRealtime(),stabilizeMs,lastAttempt);
+            if(pending.trigger==Event.RETRY_RESTORE&&trigger!=Event.RETRY_MOBILE&&trigger!=Event.LOCAL_RETRY)return;
+            if(trigger==Event.LOCAL_RETRY){
+                if(active!=null||!MobileAccess.available(w.networkStatus()))return;
+                pending.trigger=trigger;
+                pending.due=SystemClock.elapsedRealtime();
+            }else pending.queue(trigger,SystemClock.elapsedRealtime(),stabilizeMs,lastAttempt);
             scheduleTrigger(app);
         });
     }
@@ -233,8 +251,16 @@ final class AudioRecovery implements ServiceConnection {
             if(manual)pendingManual=true;
             return;
         }
+        Event[] net=w.networkStatus();
         if(trigger!=null){
-            if(!Edge.available(trigger,w.networkStatus()))return;
+            if(!Edge.available(trigger,net)){
+                if(trigger==Event.RETRY_BUSY){
+                    next=SystemClock.elapsedRealtime()+policy.failure(Event.CONDITION_LOST,false,SystemClock.elapsedRealtime());
+                    Health.event(app,Event.CONDITION_LOST);
+                    Watch.refreshStatus();
+                }
+                return;
+            }
             if(trigger!=Event.BRIDGE_READY)Health.event(app,trigger);
             synchronized(Link.life){Link.life.notifyAll();}
         }else if(!manual&&(SystemClock.elapsedRealtime()<next||pending.trigger!=null))return;
@@ -243,7 +269,33 @@ final class AudioRecovery implements ServiceConnection {
         AudioRecovery op=new AudioRecovery(app,trigger);
         active=op;
         Health.event(app,manual?Event.MANUAL_RETRY:Event.RETRY);
-        op.start();
+        if(!Edge.available(net)&&!AccessState.switchesOff(net)){
+            // A cached local grant is never sufficient for a fast retry.
+            op.checking=true;
+            main.postDelayed(op.accessTimeout,3500);
+            MobileAccess.check(app);
+        }else op.start();
+    }
+    static void accessChecked(){
+        if(active!=null&&active.checking)active.afterCheck(true);
+    }
+    static void routeChanged(){
+        if(active!=null&&active.sentAt>=0)active.changedRoute=true;
+    }
+    private void afterCheck(boolean completed){
+        if(active!=this||!checking)return;
+        checking=false;
+        main.removeCallbacks(accessTimeout);
+        if(Watch.self==null||!Watch.self.running||paused()||!enabled(app)||Health.connected()||!Watch.prefs(app).getBoolean("requested",false)){
+            release();return;
+        }
+        Event[] net=Watch.self.networkStatus();
+        boolean requiresGrant=trigger!=null&&trigger!=Event.RETRY_MOBILE&&!Edge.available(net);
+        if(AccessState.switchesOff(net)||trigger!=null&&!Edge.available(trigger,net)||requiresGrant&&!completed){
+            finish(Event.CONDITION_LOST,false);return;
+        }
+        // A first ordinary request can refresh a stale worker. The provider alone authorizes it.
+        start();
     }
     private void start(){
         ComponentName service=provider(app);
@@ -279,7 +331,34 @@ final class AudioRecovery implements ServiceConnection {
             }else finish(reason(reply.what),false);
             return true;
         }));
-        try{new Messenger(binder).send(msg);Health.event(app,Event.SENT);}catch(RemoteException ex){finish(Event.DISCONNECTED,false);}
+        try{
+            new Messenger(binder).send(msg);
+            recordSend();
+        }catch(RemoteException ex){finish(Event.DISCONNECTED,false);}
+    }
+    private void recordSend(){
+        Health.event(app,Event.SENT);
+        Watch w=Watch.self;
+        if(w==null||!AccessState.cellular(w.networkStatus()))return;
+        sentAt=SystemClock.elapsedRealtime();
+        SharedPreferences h=Health.data(app);
+        h.edit().putInt("mobileAttempts",h.getInt("mobileAttempts",0)+1).apply();
+        Health.event(app,Event.MOBILE_SENT);
+    }
+    private void recordResult(Event result,boolean success){
+        if(sentAt<0)return;
+        Watch w=Watch.self;
+        SharedPreferences h=Health.data(app);
+        if(changedRoute||w==null||!AccessState.cellular(w.networkStatus())){
+            Health.event(app,Event.MOBILE_CHANGED);
+            h.edit().putString("mobileFailure",Event.MOBILE_CHANGED.label).apply();
+        }else if(success){
+            long elapsed=SystemClock.elapsedRealtime()-sentAt;
+            h.edit().putInt("mobileSuccesses",h.getInt("mobileSuccesses",0)+1)
+                .putLong("mobileDuration",elapsed).apply();
+            Health.event(app,Event.MOBILE_READY);
+        }else h.edit().putString("mobileFailure",result.label).apply();
+        sentAt=-1;
     }
     static Event reason(int code){
         switch(code){
@@ -319,9 +398,11 @@ final class AudioRecovery implements ServiceConnection {
     static void cancel(){
         if(Looper.myLooper()!=Looper.getMainLooper()){main.post(AudioRecovery::cancel);return;}
         boolean held=paused();
+        lastResumeAt=-1;
+        MobileAccess.clear();
         clearTrigger();
         pendingManual=false;
-        if(active!=null){Health.event(active.app,Event.CANCELLED);active.release();}
+        if(active!=null){Health.event(active.app,Event.CANCELLED);active.recordResult(Event.CANCELLED,false);active.release();}
         if(expiry!=null)main.removeCallbacks(expiry);
         expiry=null;
         policy.reset();next=0;lastAttempt=0;restoreStarted=bridgeStarted=0;
@@ -329,19 +410,23 @@ final class AudioRecovery implements ServiceConnection {
     }
     private void release(){
         active=null;
+        main.removeCallbacks(accessTimeout);
         main.removeCallbacks(timeout);
         if(bound)app.unbindService(this);
         bound=false;
     }
     private void finish(Event result,boolean success){
         if(active!=this)return;
+        recordResult(result,success);
         release();
         if(result==Event.PAUSED){pause(app);return;}
         long wait=0;
         if(!success){
             Watch w=Watch.self;
             long now=SystemClock.elapsedRealtime();
-            wait=policy.failure(result,w!=null&&Edge.available(w.networkStatus()),now);
+            boolean routeReady=w!=null&&Edge.available(Event.RETRY_BUSY,w.networkStatus());
+            wait=policy.failure(result,routeReady,now);
+            if(!routeReady&&w!=null&&AccessState.cellular(w.networkStatus()))Health.event(app,Event.MOBILE_WAIT);
             next=now+wait;
             if(wait<=10000&&pending.trigger!=Event.BRIDGE_READY){
                 pending.trigger=Event.RETRY_BUSY;
@@ -355,7 +440,7 @@ final class AudioRecovery implements ServiceConnection {
         if(!success){scheduleTrigger(app);Watch.refreshStatus();}
         if(!success&&!restoring()&&Watch.self!=null&&Watch.self.warned){
             String msg=result.label+(pending.trigger==null?". Next retry in "+Diagnostics.retryLabel(wait)+".":". Rechecking connectivity.")
-                +" Callbook retries automatically when Wi-Fi or Wireless debugging returns.";
+                +" Callbook retries automatically when recovery access returns.";
             Recovery.alert(app,"Callbook cannot detect calls",msg,true);
         }
     }

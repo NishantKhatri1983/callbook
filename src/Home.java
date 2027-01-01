@@ -111,7 +111,7 @@ public class Home extends Activity {
         go(0);
     }
     public void onStart(){super.onStart();stopped=false;if(box==null)render();}
-    public void onResume(){super.onResume();Recovery.restore(this);screenOn=true;if(box==null)render();handler.removeCallbacks(tick);handler.post(tick);}
+    public void onResume(){super.onResume();Recovery.restore(this);MobileAccess.check(this);screenOn=true;if(box==null)render();handler.removeCallbacks(tick);handler.post(tick);}
     public void onPause(){super.onPause();screenOn=false;handler.removeCallbacks(tick);if(mp!=null&&mp.isPlaying())mp.pause();}
     public void onStop(){
         stopped=true;
@@ -721,7 +721,7 @@ public class Home extends Activity {
         if(AudioRecovery.paused()){openDevMode();return;}
         HealthJob.check(this,false);
         Watch w=Watch.self;
-        String reason=w==null?"":Diagnostics.obstacle(w.networkStatus());
+        String reason=w==null?"":MobileAccess.obstacle(w.networkStatus());
         if(Health.engine(w)==1){toast("Recorder status · "+Health.heading(this));return;}
         if(reason.isEmpty()){toast(AudioRecovery.enabled(this)?"Checking audio access. Wait for Armed.":"Manual recovery selected. Use Audio access & recovery.");return;}
         confirm("Restore audio access",reason+". After closing the banking app, connect to trusted Wi-Fi and restore Developer options and Wireless debugging. Automatic recovery can then retry. Check for Armed before relying on recording.","Open Dev Mode",this::openDevMode);
@@ -778,6 +778,8 @@ public class Home extends Activity {
         section("RECOVERY");
         LinearLayout provider=card();
         recoveryOptions(provider);
+        hint(provider,"For mobile recovery, start a local session on trusted Wi-Fi in Dev Mode and select Callbook recovery. Check expiry there. A session cannot renew itself or survive a banking pause.");
+        btn(provider,"Open Dev Mode",WHITE,this::openDevMode);
         btn(provider,"Audio access & recovery",WHITE,this::help);
         if(!p.getBoolean("requested",false))btn(provider,"Arm recorder",MINT,()->{go(0);arm();});
         section("MONITORING");
@@ -832,7 +834,7 @@ public class Home extends Activity {
                 render();
             });
         });
-        hint(panel,automatic?"Dev Mode Tiles • paired Local ADB required. Check now in Recorder health to retry.":"Manual shell or LADB. Automatic uses Dev Mode Tiles on this phone.");
+        hint(panel,automatic?"Dev Mode Tiles uses paired Local ADB. For recovery away from Wi-Fi, select Callbook recovery when starting a local session in Dev Mode.":"Manual shell or LADB. Automatic uses Dev Mode Tiles on this phone.");
     }
     void help(){
         String cmd="unzip -p \"$(pm path --user 0 local.teamsnote | head -1 | cut -d: -f2)\" activate.sh | sh";

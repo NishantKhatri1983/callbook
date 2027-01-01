@@ -37,7 +37,10 @@ public final class DevModeCoordination extends Service {
         if(!AudioRecovery.enabled(c))return 0;
         if(what==405){AudioRecovery.pause(c);return 1;}
         if(what==407){AudioRecovery.resume(c);return 1;}
-        if(what==403&&AudioRecovery.bridgeReady(c,id))return 1;
+        if(what==403){
+            if(Health.connected())MobileAccess.check(c);
+            else if(AudioRecovery.bridgeReady(c,id))return 1;
+        }
         return 0;
     }
 }

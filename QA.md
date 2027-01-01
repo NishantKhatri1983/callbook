@@ -110,16 +110,21 @@ With consent on a signed installation, enable health sharing and compare the eng
 
 Start an independence check while idle and Armed. Compare the most recent verified engine response with the Wi-Fi and debugging transitions. A missed status report is inconclusive. Verify actual recording separately with consenting participants. Keep the phone on an authorized connection during updates.
 
-## 1.14 pause and recovery
+## 1.15 mobile access, pause and recovery
 
 Run the policy checks without Android dependencies.
 
 ```powershell
 New-Item -ItemType Directory -Force out\checks | Out-Null
-javac --release 11 -encoding UTF-8 -d out\checks src\Diagnostics.java src\RecoveryPolicy.java tests\DiagnosticsCheck.java tests\RecoveryPolicyCheck.java
+javac --release 11 -encoding UTF-8 -d out\checks src\Diagnostics.java src\RecoveryPolicy.java src\AccessState.java tests\DiagnosticsCheck.java tests\RecoveryPolicyCheck.java tests\AccessCheck.java
 java -cp out\checks local.teamsnote.DiagnosticsCheck
 java -cp out\checks local.teamsnote.RecoveryPolicyCheck
+java -cp out\checks local.teamsnote.AccessCheck
 ```
+
+Build the mobile fixture with `powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\build-diagnostics.ps1 -Mobile`. Use `tests/mobile-plan.json` and `out/diagnostics-qa/out/qa/Mobile.apk` on TinyDroid API 33, offline with capture and host sound off. Synthetic provider replies exercise both orders, a mismatched UID, a busy response, a grant revoked before retry, renewed availability, handoff exclusion, handshake accounting and history clearing. The banking fixture also verifies duplicate Restore handling.
+
+For a separate opt-in device test between calls, start a local session with Callbook recovery selected on trusted Wi-Fi. Confirm local access, switch Wi-Fi off, leave debugging settings unchanged and verify mobile status. An idle engine replacement must show a new engine identity, a ready handshake, a mobile counter increase and no Wi-Fi transition during the request. Restore Wi-Fi after the test. A network switch alone cannot establish successful engine replacement.
 
 Build with `powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\build-diagnostics.ps1 -Banking`. Run the isolated `out/diagnostics-qa/out/qa/Banking.apk` on TinyDroid API 33, offline with capture and sound off, using `tests/banking-plan.json`. Then build without the switch and run `tests/health-plan.json` on `out/diagnostics-qa/out/qa/Callbook.apk`. The banking fixture drives the real UI, eligibility checks, timers and message dispatch with a synthetic listener, notification grant and provider results. It checks the signed-service input shape and rejects an untrusted UID. It cannot establish actual cross-package trust, switch changes or audio capture.
 

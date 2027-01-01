@@ -44,6 +44,13 @@ final class Diagnostics {
         PARENT_OK("Supervisor connected"), BINDER_LOST("Audio process connection died"),
         CONDITION_LOST("Recovery skipped because connectivity changed"),
         RETRY_MOBILE("Mobile route changed, checking authorized recovery"),
+        LOCAL_ON("Dev Mode confirmed local recovery access"),
+        LOCAL_OFF("Local recovery no longer confirmed"),
+        MOBILE_SENT("Recovery requested on mobile data"),
+        MOBILE_READY("Audio verified on mobile data"),
+        MOBILE_WAIT("Waiting for recovery access on mobile data"),
+        MOBILE_CHANGED("Route changed during mobile recovery"),
+        LOCAL_RETRY("Local recovery became available"),
         TEST_START("Independence check started"), TEST_END("Independence check ended"),
         TEST_GAP("Recording readiness interrupted"), TEST_OK("Recording ready at checkpoint"),
         TEST_UNKNOWN("Recording readiness unconfirmed");
@@ -137,7 +144,7 @@ final class Diagnostics {
     static String report(String encoded,boolean armed,boolean online,boolean automatic,int recoveries,long total,long ongoing,Event... network){
         StringBuilder status=new StringBuilder();
         for(Event value:network)if(value!=null)status.append("\n").append(value.label);
-        return "Callbook 1.14 · Recorder diagnostics\n"+
+        return "Callbook 1.15 · Recorder diagnostics\n"+
             "Monitoring: "+(!armed?"Disarmed":online?"Connected":"Unavailable")+
             "\nRecovery: "+(automatic?"Automatic":"Manual")+
             "\nRecoveries: "+recoveries+

@@ -59,6 +59,9 @@ final class BankingFixture extends Watch {
                 phase=2;
                 require(DevModeCoordination.dispatch(h,407,7)==1);
                 require(DevModeCoordination.dispatch(h,403,8)==1);
+                String snapshot=Health.data(h).getString("timeline","");
+                require(DevModeCoordination.dispatch(h,407,99)==1);
+                require(snapshot.equals(Health.data(h).getString("timeline","")));
                 require(DevModeCoordination.dispatch(h,403,8)==0);
             }else if(phase==3){
                 require(requests==2&&AudioRecovery.paused());

@@ -48,6 +48,10 @@ final class RecorderReport {
             boolean launcher=provider!=null&&c.getPackageManager().getLaunchIntentForPackage(provider.getPackageName())!=null;
             boolean live=engine==1;
             long now=SystemClock.elapsedRealtime();
+            AccessState access=MobileAccess.status();
+            boolean eligible=w!=null&&w.running&&provider!=null&&AudioRecovery.enabled(c)&&!AudioRecovery.paused()
+                &&p.getBoolean("requested",false);
+            boolean local=eligible&&access.local(net,now);
             j.put("requested",p.getBoolean("requested",false)).put("state",state)
              .put("ready",live&&(state.equals("Armed")||state.equals("Recording")))
              .put("bankingPaused",AudioRecovery.paused()).put("restoring",AudioRecovery.restoring())
@@ -64,7 +68,15 @@ final class RecorderReport {
              .put("automatic",AudioRecovery.enabled(c)).put("providerPresent",provider!=null).put("providerLauncher",launcher)
              .put("recovery",Health.support(c,w)).put("lastResult",label(h.getString("providerStatus","")))
              .put("retryInMs",live?0:AudioRecovery.retryInMs()).put("network",network)
-             .put("routeObstacle",Diagnostics.obstacle(net)).put("sharing",HealthSignal.enabled(c))
+             .put("routeObstacle",local?"":Diagnostics.obstacle(net)).put("sharing",HealthSignal.enabled(c))
+             .put("recoveryTransport",eligible?access.transport(net,now):"UNAVAILABLE")
+             .put("mobileRecoveryAvailable",local)
+             .put("accessCheckAgeMs",eligible&&access.fresh(now)?now-access.checked:JSONObject.NULL)
+             .put("mobileSessionRemainingMs",JSONObject.NULL)
+             .put("mobileRecoveryAttempts",h.getInt("mobileAttempts",0))
+             .put("mobileRecoverySuccesses",h.getInt("mobileSuccesses",0))
+             .put("lastMobileRecoveryMs",h.contains("mobileDuration")?h.getLong("mobileDuration",0):JSONObject.NULL)
+             .put("lastMobileRecoveryFailure",h.contains("mobileFailure")?label(h.getString("mobileFailure","")):JSONObject.NULL)
              .put("privateApi",PrivateApi.status(c)).put("readerResult",PrivateApi.lastAttempt).put("lastRemoteReadMs",PrivateApi.lastRead)
              .put("monitorJob",HealthJob.pending(c)).put("lastJobMs",h.getLong("job",0))
              .put("lastLossMs",h.getLong("lastLoss",0)).put("lossReason",label(h.getString("reason","")))

@@ -89,7 +89,7 @@ public class Watch extends Service {
         boolean rec=current!=null;
         String title=health();
         String support=Health.support(this,this);
-        if("Armed".equals(title)&&support.startsWith("Recovery limited"))title="Armed · recovery limited";
+        if("Armed".equals(title))title=Health.armedTitle(support);
         Notification.Builder n=new Notification.Builder(this,CH).setSmallIcon(R.drawable.wave)
            .setContentTitle(rec?"Recording • "+route:title)
            .setContentText(rec?(mute?"Remote only • Callbook mic off":"Local mic on, even if muted in the call"):support)
@@ -218,7 +218,7 @@ public class Watch extends Service {
             update("Audio access offline");
             if(!Health.connected())HealthSignal.changed(this);
             String text=AudioRecovery.enabled(this)
-                ?AudioRecovery.detail(this)+". Callbook retries automatically when Wi-Fi or Wireless debugging returns."
+                ?AudioRecovery.detail(this)+". Callbook retries automatically when recovery access returns."
                 :"Tap to restore phone audio access. Callbook will keep checking.";
             Recovery.alert(this,"Callbook cannot detect calls",text,AudioRecovery.enabled(this));
         }
@@ -349,6 +349,7 @@ public class Watch extends Service {
                     if((previous&Engine.SUPERVISED)==0&&(features&Engine.SUPERVISED)!=0)
                         Health.event(this,Event.PARENT_OK);
                     Observation.packet(this);
+                    MobileAccess.tick();
                     String state=ready();
                     if(!state.equals(status)||((previous^features)&Engine.SUPERVISED)!=0)update(state);
                     idlePackets++;

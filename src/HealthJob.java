@@ -26,6 +26,7 @@ public class HealthJob extends JobService {
         if(!Recovery.requested(c))return;
         if(scheduled)Health.data(c).edit().putLong("job",System.currentTimeMillis()).apply();
         if(!scheduled)Health.event(c,Event.CHECK);
+        MobileAccess.check(c);
         Watch w=Watch.self;
         if(w!=null&&AudioRecovery.paused()&&w.allowed())return;
         if(scheduled&&(w==null||Health.stale(w)||!w.online||!Health.connected()))

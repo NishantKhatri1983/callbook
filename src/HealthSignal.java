@@ -66,6 +66,7 @@ final class HealthSignal implements ServiceConnection {
                 else changed(app);
             };
             main.postDelayed(refresh,PERIOD);
+            if(SystemClock.elapsedRealtime()-MobileAccess.status().checked>=45_000)MobileAccess.check(app);
             deliver(app,false);
         });
     }

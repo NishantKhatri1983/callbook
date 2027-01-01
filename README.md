@@ -1,6 +1,6 @@
 # Callbook
 
-See [private diagnostics and banking recovery](DIAGNOSTICS.md) for the v1.14 read-only API, supported event logs, limits and revocation.
+See [private diagnostics and recovery](DIAGNOSTICS.md) for the v1.15 read-only API, supported event logs, limits and revocation.
 
 Callbook is an experimental Android recorder and audio library for authorized Microsoft Teams and WhatsApp calls. It stores audio on the phone, keeps the local microphone and remote playback on separate channels, and offers optional transcription and meeting notes.
 
@@ -85,11 +85,23 @@ The report contains local timestamps, fixed event descriptions, current monitori
 
 ### Optional Dev Mode Tiles recovery
 
-**Banking Pause in 1.14.** With signed Dev Mode Tiles 2.9+ and **Share health with Dev Mode** enabled, a local check can tell Dev Mode whether a recording is active, saving, idle or unconfirmed. This only answers an on-device query. The two periodic health fields are unchanged. Wait for the file to finish saving before confirming Pause. Debugging stays on until you actually pause it. An immediate Pause can interrupt a call. Calls made while audio access is unavailable cannot be reconstructed later.
+### Mobile recovery in 1.15
+
+**Armed** describes the recorder right now. The line under it describes how Callbook could restart a stopped engine. **Recovery limited** means the running engine can still work, but a future restart may need your help. **Recording unavailable** means calls can be missed.
+
+1. On trusted Wi-Fi, between calls, enable **Automatic** recovery in Callbook. Open **Dev Mode → Connect → Local session**.
+2. Select the duration first. With Dev Mode 3.4 you can choose up to 12 hours. Select **Callbook recovery** for that session and wait for the service to reply. Leave Developer options and Wireless debugging enabled.
+3. Open **Recorder health → Check now**. Look for **Armed · local session** while on Wi-Fi or **Armed · mobile recovery** when using mobile data. A VPN can obscure the network type.
+
+Callbook checks its own local access using the signed Dev Mode 3.2+ provider. The local session is optional. It can help restart the audio engine even after leaving Wi-Fi. A mobile connection alone cannot grant access. Check remaining time in Dev Mode. Version 3.4 reports current availability to Callbook without a deadline. Callbook drops stale evidence after 75 seconds and rechecks access on network changes and before fast mobile retries. It never starts or extends a session. Expiry, banking Pause or a reboot can require a new session on trusted Wi-Fi.
+
+### Banking Pause
+
+With signed Dev Mode Tiles 2.9+ and **Share health with Dev Mode** enabled, a local check can tell Dev Mode whether a recording is active, saving, idle or unconfirmed. This only answers an on-device query. The two periodic health fields are unchanged. Wait for the file to finish saving before confirming Pause. Debugging stays on until you actually pause it. An immediate Pause can interrupt a call. Calls made while audio access is unavailable cannot be reconstructed later.
 
 With **Automatic** enabled, a confirmed Pause stops pending launcher requests and shows **Paused for banking**. After you choose **Restore debugging** in Dev Mode, **Restoring audio access** means Callbook is checking. Wait for **Armed**. The signed provider can signal verified access on trusted Wi-Fi to skip the ordinary cooldown. It cannot arm a disarmed recorder. Callbook never changes debugging settings.
 
-On an eligible Wi-Fi connection, a busy provider now gets up to three short retries after 2, 5 and 10 seconds, even with older providers. The normal backoff below applies after that budget or to other failures. Older providers cannot explicitly distinguish an intentional pause from an outage.
+On eligible Wi-Fi or with confirmed local access, a busy provider gets up to three short retries after 2, 5 and 10 seconds. The normal backoff below applies after that budget or to other failures. Older providers cannot explicitly distinguish an intentional pause from an outage.
 
 Choose **Settings → Recovery provider → Automatic → Enable** on the signed release to use Dev Mode Tiles 1.9 or later. First verify Local ADB inside Dev Mode Tiles using Android Wireless debugging on trusted Wi-Fi. Manual is the default. Choosing **Manual** cancels provider retries and leaves the standalone launcher available.
 

@@ -41,6 +41,9 @@ final class NetworkHistory {
     };
     private synchronized Event change(Event previous,Event value){
         if(active&&previous!=value){
+            if(previous!=null&&(value==Event.WIFI_UP||value==Event.WIFI_DOWN||previous==Event.CELL))
+                AudioRecovery.routeChanged();
+            MobileAccess.changed();
             Health.event(app,value);
             if(previous!=null)main.post(Watch::refreshStatus);
         }

@@ -1,4 +1,4 @@
-# Callbook 1.14 diagnostics
+# Callbook 1.15 diagnostics
 
 Use the read-only API for routine troubleshooting. No UI automation or screenshots are required. The phone keeps recording independently of the computer.
 
@@ -36,6 +36,25 @@ Pairing requires the Tailscale CLI and Python cryptography package on Windows. V
 The listener is off until paired. It runs inside the existing monitoring service on the enrolled VPN IPv4 address only, TCP 43793, with a single peer address and mutually pinned TLS 1.3 certificates. No new laptop service, port forwarding, periodic uploads or remote ADB session. A trusted Tailscale connection with peer access is required. A closed app service, VPN loss, device sleep, expired certificates or a changed address can make the API unavailable. Disarm closes the listener. Re-arming restores it. Use **Settings → Recorder health → Private diagnostics → Revoke computer access** to remove the pairing. The separate Dev Mode sharing preference remains independent.
 
 The client stores its identity in `%LOCALAPPDATA%\CallbookReader` under an account-only NTFS ACL. It also encrypts the key with a DPAPI-protected password when Windows permits. A permission-denied warning means the key relies on filesystem permissions alone. Processes running as the same Windows user can use this identity. Keep the folder private. To rotate credentials, revoke on the phone first, retire the old local identity securely, and repeat enrollment. The client certificate lasts two years and the phone certificate five. Re-enrollment after phone key replacement requires explicit review of the old pin.
+
+## Mobile recovery
+
+Both read-only transports include these additive fields in status and diagnostics. Reading them does not initiate a connection check or a recovery.
+
+| Field | Meaning |
+| --- | --- |
+| `recoveryTransport` | `LOCAL_SESSION` means Dev Mode recently confirmed a local grant for Callbook. `WIFI_VERIFIED` indicates recent Wi-Fi evidence. `WIFI_UNVERIFIED`, `UNAVAILABLE` and `UNKNOWN` indicate weaker or absent evidence. |
+| `mobileRecoveryAvailable` | True with a recent signed local grant while monitoring with Automatic enabled, including before leaving Wi-Fi. The provider rechecks permission for each action. |
+| `accessCheckAgeMs` | Age of the last valid pair of provider replies, or null if unavailable or at least 75 seconds old. |
+| `mobileSessionRemainingMs` | Null on Dev Mode 3.4. Only Dev Mode knows the deadline. |
+| `mobileRecoveryAttempts` | Requests sent with Wi-Fi disconnected and cellular data as the observed route. Includes retries. |
+| `mobileRecoverySuccesses` | Requests followed by a live engine handshake with no observed route interruption. A provider launch acknowledgment alone never counts. |
+| `lastMobileRecoveryMs` | Elapsed milliseconds from the most recent successful mobile request to verification, or null. |
+| `lastMobileRecoveryFailure` | Last mobile issue as a fixed event code, or null. A later success retains the earlier issue until history is cleared. |
+
+Callbook samples Dev Mode's 501 and 503 replies for operation 1. It checks the pinned provider, reply UID, version, shape and allowed values, and discards incomplete checks. It uses existing listener, health and network events without a new wakeup alarm. The provider can refresh an eligible worker on an ordinary request. Fast retries away from Wi-Fi require a fresh local grant. A confirmed banking pause cancels in-flight checks and retries. Repeated Restore signals within two seconds are coalesced unless a new Pause intervenes.
+
+The phone may hide the underlying network or delay callbacks. The counters measure observed readiness after a request. They cannot identify the radio generation, prove which process restarted the engine or verify recorded sound.
 
 ## Banking interruptions
 

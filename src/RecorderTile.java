@@ -24,9 +24,10 @@ public class RecorderTile extends TileService {
             main.postDelayed(this,2000);
         }
     };
-    static boolean active(String s){return "Armed".equals(s)||"Armed · recovery limited".equals(s)||"Recording".equals(s);}
+    static boolean active(String s){return "Armed".equals(s)||s.startsWith("Armed · ")||"Recording".equals(s);}
     public void onStartListening(){
         super.onStartListening();
+        MobileAccess.check(this);
         shown=null;
         main.removeCallbacks(refresh);
         refresh.run();

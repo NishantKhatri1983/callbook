@@ -16,10 +16,10 @@ final class RecoveryPolicy {
     void reset(){busy=failures=0;restoringUntil=0;paused=false;}
     void pause(){reset();paused=true;}
     void restore(long now){reset();restoringUntil=now+30000;}
-    long failure(Event event,boolean wifi,long now){
+    long failure(Event event,boolean routeReady,long now){
         if(event==Event.PAUSED){pause();return 0;}
         if(paused)return 0;
-        if(event==Event.BUSY&&wifi&&busy<BUSY_MS.length){
+        if(event==Event.BUSY&&routeReady&&busy<BUSY_MS.length){
             long wait=BUSY_MS[busy++];
             restoringUntil=now+wait+26000;
             return wait;

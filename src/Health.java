@@ -59,13 +59,18 @@ final class Health {
         if(w==null||!w.running)return "Monitoring off";
         if(AudioRecovery.paused())return "Calls may be missed. Choose Restore debugging in Dev Mode when finished.";
         if(engine(w)!=1){
-            String why=Diagnostics.obstacle(w.networkStatus());
+            String why=MobileAccess.obstacle(w.networkStatus());
             if(AudioRecovery.restoring())return why.isEmpty()?"Checking the audio engine. Wait for Armed before relying on recording.":why+" · waiting for access";
             if(why.isEmpty())why=AudioRecovery.enabled(c)?"Checking audio access":"Audio access offline";
             return why+" · "+(AudioRecovery.enabled(c)?"Automatic recovery on":"Manual recovery");
         }
-        return Diagnostics.recovery(AudioRecovery.enabled(c),w.providerPresent,
-            (w.features&Engine.SUPERVISED)!=0,w.networkStatus());
+        boolean auto=AudioRecovery.enabled(c),supervised=(w.features&Engine.SUPERVISED)!=0;
+        Event[] net=w.networkStatus();
+        if(auto&&w.providerPresent&&supervised){
+            String info=MobileAccess.status().description(net,SystemClock.elapsedRealtime());
+            if(!info.isEmpty())return info;
+        }
+        return Diagnostics.recovery(auto,w.providerPresent,supervised,net);
     }
     static synchronized void identify(Context c,Watch w,long since,int pid,int parent){
         SharedPreferences p=data(c);
@@ -90,7 +95,7 @@ final class Health {
         return Diagnostics.report(p.getString("timeline",""),Watch.prefs(c).getBoolean("requested",false),
             w!=null&&w.running&&w.online&&connected()&&!stale(w),AudioRecovery.enabled(c),
             p.getInt("recoveries",0),p.getLong("total",0),ongoing(c),w==null?new Event[0]:w.networkStatus())
-            +"\n\n"+Observation.summary(c)
+            +mobileDetails(p)+"\n\n"+Observation.summary(c)
             +"\n\nApp process only (excludes shell audio)\nAge: "+(SystemClock.elapsedRealtime()-android.os.Process.getStartElapsedRealtime())+" ms"
             +"\nCPU since process start: "+android.os.Process.getElapsedCpuTime()+" ms"
             +"\nCurrent PSS: "+pss+" KiB"
@@ -109,6 +114,7 @@ final class Health {
     static synchronized void clearHistory(Context c){
         Observation.clear(c);
         data(c).edit().remove("engineBirth").remove("enginePid").remove("identityBoot").remove("supervisorPid").remove("timeline").remove("events").remove("reason").remove("lastLoss")
+            .remove("mobileAttempts").remove("mobileSuccesses").remove("mobileFailure").remove("mobileDuration")
             .remove("recoveries").remove("total").remove("restoreToReadyMs").remove("bridgeToReadyMs").apply();
     }
     static synchronized void started(Context c,boolean manual){
@@ -171,8 +177,20 @@ final class Health {
     static String heading(Context c){
         String state=state(c);
         if(state.equals("Offline")||state.equals("Recovering"))return "Recording unavailable";
-        if(state.equals("Armed")&&support(c,Watch.self).startsWith("Recovery limited"))return "Armed · recovery limited";
+        if(state.equals("Armed"))return armedTitle(support(c,Watch.self));
         return state;
+    }
+    static String armedTitle(String support){
+        if(support.startsWith("Recovery limited"))return "Armed · recovery limited";
+        if(support.startsWith("Mobile recovery"))return "Armed · mobile recovery";
+        if(support.startsWith("Local session"))return "Armed · local session";
+        if(support.startsWith("Wi-Fi recovery"))return "Armed · Wi-Fi recovery";
+        return "Armed";
+    }
+    private static String mobileDetails(SharedPreferences p){
+        return "\nMobile recoveries   "+p.getInt("mobileSuccesses",0)+" verified / "+p.getInt("mobileAttempts",0)+" requests"
+            +(p.contains("mobileDuration")?"\nLast mobile request to ready   "+p.getLong("mobileDuration",0)+" ms":"")
+            +(p.contains("mobileFailure")?"\nLast mobile issue   "+p.getString("mobileFailure",""):"");
     }
     static String mode(Watch w){
         if(engine(w)!=1)return "Disconnected";
@@ -196,7 +214,7 @@ final class Health {
         StringBuilder network=new StringBuilder();
         if(w!=null)for(Event value:w.networkStatus())if(value!=null)network.append("\nCurrent   ").append(value.label);
         return "Listener uptime   "+(w==null?"—":duration(SystemClock.elapsedRealtime()-w.since))+
-            identity(w)+"\n"+support(c,w)+
+            identity(w)+"\n"+support(c,w)+mobileDetails(p)+
             "\nLast recovery   "+AudioRecovery.detail(c)+
             (p.contains("restoreToReadyMs")?"\nRestore to ready   "+duration(p.getLong("restoreToReadyMs",0)):"")+
             (p.contains("bridgeToReadyMs")?"\nVerified access to ready   "+duration(p.getLong("bridgeToReadyMs",0)):"")+network+

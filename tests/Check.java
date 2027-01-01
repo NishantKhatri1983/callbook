@@ -278,6 +278,8 @@ public class Check extends Instrumentation {
         check(!HealthSignal.due(11,11,59999)&&HealthSignal.due(11,11,60000)&&HealthSignal.due(11,21,0),"Health pacing and changes");
         check(RecorderTile.active("Armed · recovery limited")&&!RecorderTile.active("Recording unavailable"),"Tile separates readiness");
         Diagnostics.Event[] mobile={Diagnostics.Event.WIFI_DOWN,Diagnostics.Event.CELL,Diagnostics.Event.DEBUG_OFF,Diagnostics.Event.USB_OFF};
+        check(!AudioRecovery.Edge.available(Diagnostics.Event.RETRY_MOBILE,mobile),"Debugging off blocks mobile trigger");
+        mobile[2]=Diagnostics.Event.DEBUG_ON;
         check(AudioRecovery.Edge.available(Diagnostics.Event.RETRY_MOBILE,mobile)&&
             !AudioRecovery.Edge.available(Diagnostics.Event.RETRY_WIFI,mobile),"Only mobile trigger can ask provider on cellular");
         Health.clearHistory(c);
