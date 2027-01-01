@@ -64,7 +64,7 @@ final class Observation {
         if(remaining(c)<=0){finish(c,false);return;}
         append(c,when,event,ms);
         switch(event){
-            case DEBUG_OFF:case DEBUG_ON:case USB_OFF:case USB_ON:case WIFI_DOWN:case WIFI_UP:
+            case DEV_OFF:case DEV_ON:case DEBUG_OFF:case DEBUG_ON:case USB_OFF:case USB_ON:case WIFI_DOWN:case WIFI_UP:
             case CELL:case WIFI:case NONE:case OTHER:case READY:
                 changed=SystemClock.uptimeMillis();awaiting=true;break;
             default:break;

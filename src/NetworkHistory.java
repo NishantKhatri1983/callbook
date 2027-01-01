@@ -16,13 +16,13 @@ final class NetworkHistory {
     private final HashSet<Network> wifi=new HashSet<>();
     private boolean active,watchingWifi,watchingDefault,watchingDebug;
     private Network current;
-    private volatile Event connection,route,debug,usb;
+    private volatile Event connection,route,debug,usb,developer;
 
     NetworkHistory(Context context){
         app=context.getApplicationContext();
         manager=app.getSystemService(ConnectivityManager.class);
     }
-    Event[] snapshot(){return new Event[]{connection,route,debug,usb};}
+    Event[] snapshot(){return new Event[]{connection,route,debug,usb,developer};}
     private final ConnectivityManager.NetworkCallback wifiCallback=new ConnectivityManager.NetworkCallback(){
         @Override public void onAvailable(Network n){wifi.add(n);updateWifi();}
         @Override public void onLost(Network n){wifi.remove(n);updateWifi();}
@@ -72,11 +72,16 @@ final class NetworkHistory {
             value=Diagnostics.debug(setting);
         }catch(RuntimeException inaccessible){}
         debug=change(prev,value);
+        Event master=Event.DEV_UNKNOWN;
+        try{master=Diagnostics.developer(Settings.Global.getString(app.getContentResolver(),"development_settings_enabled"));}
+        catch(RuntimeException inaccessible){}
+        Event oldMaster=developer;
+        developer=change(oldMaster,master);
         Event wired=Event.USB_UNKNOWN;
         try{wired=Diagnostics.usb(Settings.Global.getString(app.getContentResolver(),"adb_enabled"));}
         catch(RuntimeException inaccessible){}
         usb=change(usb,wired);
-        if(active&&prev!=null&&prev!=Event.DEBUG_ON&&debug==Event.DEBUG_ON)
+        if(active&&prev!=null&&(prev!=Event.DEBUG_ON||oldMaster==Event.DEV_OFF&&developer==Event.DEV_ON)&&debug==Event.DEBUG_ON)
             AudioRecovery.onConditionChanged(app,Event.RETRY_DEBUG,1_200L);
     }
     @SuppressWarnings("deprecation")
@@ -111,6 +116,10 @@ final class NetworkHistory {
         }catch(RuntimeException unavailable){}
         try{
             app.getContentResolver().registerContentObserver(Settings.Global.getUriFor("adb_enabled"),false,debugObserver);
+            watchingDebug=true;
+        }catch(RuntimeException unavailable){}
+        try{
+            app.getContentResolver().registerContentObserver(Settings.Global.getUriFor("development_settings_enabled"),false,debugObserver);
             watchingDebug=true;
         }catch(RuntimeException unavailable){}
         updateDebug();

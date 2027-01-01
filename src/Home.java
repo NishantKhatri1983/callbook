@@ -30,7 +30,7 @@ public class Home extends Activity {
     long nextHealth;
     static final int AMBER=0xffffc678;
     String lastSupport="";
-    TextView observation,checkAction,signalState;
+    TextView observation,checkAction,signalState,readerState;
     boolean generatingReport;
     String displayedEvents;
     boolean showAllEvents;
@@ -127,7 +127,7 @@ public class Home extends Activity {
         }
         release();
         status=null;elapsed=null;play=null;wave=null;detail=null;healthState=null;healthSummary=null;history=null;
-        observation=null;checkAction=null;signalState=null;
+        observation=null;checkAction=null;signalState=null;readerState=null;
         scroll=null;box=null;page.removeAllViews();
     }
     public void onTrimMemory(int level){
@@ -204,6 +204,8 @@ public class Home extends Activity {
         else btn(controls,"Arm recorder",MINT,this::arm);
         if(running&&!down&&limited)btn(top,"Recorder health",WHITE,()->go(3));
         if(down&&!rec){
+            if(running)label(top,lastSupport,14,AMBER,true);
+            btn(top,"Restore after banking",WHITE,this::afterBanking);
             hint(top,"Last interruption   "+Health.time(Health.data(this).getLong("lastLoss",0)));
             if(AudioRecovery.enabled(this)){
                 hint(top,AudioRecovery.detail(this));
@@ -658,6 +660,7 @@ public class Home extends Activity {
             RecorderTile.active(state)?MINT:state.equals("Disarmed")?DIM:RED);
         observation.setText(Observation.summary(this));
         checkAction.setText(Observation.active(this)?"End check":"Start 5-minute check");
+        if(readerState!=null)readerState.setText(readerDescription());
         signalState.setText(HealthSignal.enabled(this)?HealthSignal.status:"Sharing off");
         healthSummary.setText(Health.details(this));
         SharedPreferences data=Health.data(this);
@@ -692,6 +695,36 @@ public class Home extends Activity {
                 try{startActivity(Intent.createChooser(shareReport(snapshot),"Share diagnostics"));}
                 catch(ActivityNotFoundException missing){toast("No app available to share text");}
             }).show();
+    }
+    String readerDescription(){
+        long read=PrivateApi.lastRead;
+        return PrivateApi.status(this)+(read>0?"\nLast remote read this session · "+Health.time(read):"");
+    }
+    void openDevMode(){
+        ComponentName provider=AudioRecovery.provider(this);
+        if(provider!=null){
+            for(int attempt=0;attempt<2;attempt++){
+                Intent launcher=getPackageManager().getLaunchIntentForPackage(provider.getPackageName());
+                if(launcher==null)continue;
+                try{startActivity(launcher);return;}
+                catch(ActivityNotFoundException|SecurityException changed){}
+            }
+        }
+        toast("Open your trusted Dev Mode app or Android Developer options.");
+    }
+    void afterBanking(){
+        if(!p.getBoolean("requested",false)){toast("Monitoring is off. Arm the recorder from Library when ready.");return;}
+        if(Watch.current!=null){toast("Wait until the call ends.");return;}
+        HealthJob.check(this,false);
+        Watch w=Watch.self;
+        String reason=w==null?"":Diagnostics.obstacle(w.networkStatus());
+        if(Health.engine(w)==1){toast("Recorder status · "+Health.heading(this));return;}
+        if(reason.isEmpty()){toast(AudioRecovery.enabled(this)?"Checking audio access. Wait for Armed.":"Manual recovery selected. Use Audio access & recovery.");return;}
+        confirm("Restore audio access",reason+". After closing the banking app, connect to trusted Wi-Fi and restore Developer options and Wireless debugging. Automatic recovery can then retry. Check for Armed before relying on recording.","Open Dev Mode",this::openDevMode);
+    }
+    void banking(){
+        if(Watch.current!=null){toast("Wait until the call ends.");return;}
+        confirm("Before opening Dev Mode","Turning off Wireless debugging or Developer options can stop recording immediately. Calls may be missed until you restore debugging on trusted Wi-Fi. Callbook will keep your monitoring preference. After banking, use Restore after banking to check access. Callbook never changes these switches.","Open Dev Mode",this::openDevMode);
     }
     void healthPage(){
         LinearLayout top=card();
@@ -728,6 +761,16 @@ public class Home extends Activity {
                 HealthSignal.configure(this,true);render();
             });
         });
+        section("BANKING & DEBUGGING");
+        LinearLayout banking=card();
+        btn(banking,"Before banking",WHITE,this::banking);
+        btn(banking,"Restore after banking",WHITE,this::afterBanking);
+        hint(banking,"Switches and recording readiness are separate. A green switch alone cannot confirm recovery.");
+        section("PRIVATE DIAGNOSTICS");
+        LinearLayout reader=card();
+        readerState=label(reader,"",15,WHITE,true);
+        hint(reader,"Pair one computer over authorized ADB. While armed, it can read recorder state, process health and event logs through Tailscale. No recordings, transcripts or credentials. Disarm stops network access.");
+        if(PrivateApi.paired(this))btn(reader,"Revoke computer access",RED,()->confirm("Remove paired computer?","Remote diagnostics will stop. To pair again, use an authorized Android debugging connection.","Revoke",()->{PrivateApi.revoke(this);render();}));
         section("RECOVERY");
         LinearLayout provider=card();
         recoveryOptions(provider);

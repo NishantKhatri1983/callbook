@@ -43,7 +43,7 @@ public class Watch extends Service {
         if(w==null||!w.running)return;
         if(AudioRecovery.enabled(w))w.providerPresent=AudioRecovery.provider(w)!=null;
         else w.providerPresent=false;
-        synchronized(w){if(w.online&&current==null)w.update(status);}
+        synchronized(w){if(current==null)w.update(status);}
     }
     volatile int supported,features;
     volatile long lastResponse;
@@ -97,7 +97,15 @@ public class Watch extends Service {
             if(Build.VERSION.SDK_INT>=36)n.getExtras().putBoolean("android.requestPromotedOngoing",true);
             if(prefs(this).getBoolean("mic",true))n.addAction(new Notification.Action.Builder(null,mute?"Enable mic":"Mute here",action("mute")).build());
             n.addAction(new Notification.Action.Builder(null,"Stop recording",action("stop")).build());
-        }else n.addAction(new Notification.Action.Builder(null,"Check now",action("check")).build());
+        }else{
+            if("Recording unavailable".equals(title)){
+                long gap=Health.ongoing(this);
+                if(gap>0)n.setWhen(System.currentTimeMillis()-gap).setUsesChronometer(true).setShowWhen(true);
+                n.setStyle(new Notification.BigTextStyle().bigText(support+". Calls may be missed. Open Callbook to review recovery."));
+                n.setColor(0xffe76065);
+            }
+            n.addAction(new Notification.Action.Builder(null,"Check now",action("check")).build());
+        }
         return n.build();
     }
     synchronized void update(String text){
@@ -152,6 +160,7 @@ public class Watch extends Service {
         providerPresent=AudioRecovery.enabled(this)&&AudioRecovery.provider(this)!=null;
         network=new NetworkHistory(this);
         network.start();
+        PrivateApi.refresh(this);
         HealthJob.schedule(this);
         AudioRecovery.consumePending(this);
         HealthSignal.changed(this);
@@ -166,6 +175,7 @@ public class Watch extends Service {
     }
     synchronized void disconnect(){
         running=false;
+        PrivateApi.stop(this);
         if(network!=null){network.stop();network=null;}
         synchronized(Link.life){Link.life.notifyAll();}
         resetSocket();

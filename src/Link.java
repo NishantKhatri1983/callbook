@@ -5,14 +5,27 @@ import android.net.Uri;
 import android.os.*;
 import java.io.*;
 
-/** Handshake only. No files or user data are exposed by this provider. */
+/** Shell-only recorder handshake, enrollment and read-only diagnostics. */
 public class Link extends ContentProvider {
     static final String AUTH="local.teamsnote.capture";
     static volatile IBinder recorder;
     static final Binder life=new Binder();
     public boolean onCreate(){return true;}
     public Bundle call(String method,String arg,Bundle extras){
-        if(Binder.getCallingUid()!=2000||!"attach".equals(method)||extras==null)throw new SecurityException();
+        if(Binder.getCallingUid()!=2000)throw new SecurityException();
+        if(!"attach".equals(method)){
+            long id=Binder.clearCallingIdentity();
+            try{
+                Context app=getContext().getApplicationContext();
+                Bundle result=new Bundle();
+                if("pair-reader".equals(method))result.putString("server",PrivateApi.pair(app,arg));
+                else result.putString("json",RecorderReport.json(app,method));
+                return result;
+            }catch(SecurityException denied){throw denied;}
+            catch(Exception unavailable){throw new IllegalArgumentException("Diagnostics unavailable",unavailable);}
+            finally{Binder.restoreCallingIdentity(id);}
+        }
+        if(extras==null)throw new SecurityException();
         IBinder b=extras.getBinder("engine");
         if(b==null)throw new SecurityException();
         synchronized(life){

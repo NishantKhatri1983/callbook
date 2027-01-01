@@ -13,9 +13,10 @@ final class AudioRecovery implements ServiceConnection {
     private static final String SIGNER="31b11be948fdf9af7e948c43fe4e04314ecba823c4546872583aeb85c65da8ec";
     static final long TRIGGER_COOLDOWN=15_000L;
     private static final Handler main=new Handler(Looper.getMainLooper());
-    private static AudioRecovery active;
+    private static volatile AudioRecovery active;
     private static int failures;
-    private static long next,lastAttempt;
+    private static volatile long next;
+    private static long lastAttempt;
     private static boolean pendingManual;
     private static Runnable pendingTrigger;
     static final class Edge {
@@ -230,7 +231,7 @@ final class AudioRecovery implements ServiceConnection {
         SharedPreferences p=Health.data(app);
         Health.event(app,result);
         p.edit().putString("providerStatus",result.label).apply();
-        if(!success)scheduleTrigger(app);
+        if(!success){scheduleTrigger(app);Watch.refreshStatus();}
         if(!success&&Watch.self!=null&&Watch.self.warned){
             String msg=result.label+(pending.trigger==null?". Next retry in "+Diagnostics.retryLabel(wait)+".":". Rechecking connectivity.")
                 +" Callbook retries automatically when Wi-Fi or Wireless debugging returns.";

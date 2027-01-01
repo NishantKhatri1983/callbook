@@ -33,6 +33,7 @@ final class Diagnostics {
         WIFI_UP("Wi-Fi connected"), WIFI_DOWN("Wi-Fi disconnected"), WIFI_UNKNOWN("Wi-Fi status unavailable"),
         CELL("Mobile data active"), WIFI("Wi-Fi active"), OTHER("Other network active"),
         NONE("No active network"), UNKNOWN("Active network unknown"),
+        DEV_ON("Developer options on"), DEV_OFF("Developer options off"), DEV_UNKNOWN("Developer options status unavailable"),
         DEBUG_ON("Wireless debugging on"), DEBUG_OFF("Wireless debugging off"),
         DEBUG_UNKNOWN("Wireless debugging status unavailable"),
         USB_ON("USB debugging on"), USB_OFF("USB debugging off"), USB_UNKNOWN("USB debugging status unavailable"),
@@ -58,15 +59,26 @@ final class Diagnostics {
         return "1".equals(value)?Event.USB_ON:"0".equals(value)?Event.USB_OFF:Event.USB_UNKNOWN;
     }
     static boolean wifiCandidate(Event[] states){
-        return states.length>=3&&states[0]!=Event.WIFI_DOWN&&states[2]!=Event.DEBUG_OFF
+        return (states.length<5||states[4]!=Event.DEV_OFF)&&states.length>=3&&states[0]!=Event.WIFI_DOWN&&states[2]!=Event.DEBUG_OFF
             &&(states[0]==Event.WIFI_UP||states[1]==Event.WIFI);
+    }
+    static Event developer(String value){
+        return "1".equals(value)?Event.DEV_ON:"0".equals(value)?Event.DEV_OFF:Event.DEV_UNKNOWN;
+    }
+    static String obstacle(Event[] states){
+        if(states.length>=5&&states[4]==Event.DEV_OFF)return "Developer options off";
+        if(states.length>=3&&states[2]==Event.DEBUG_OFF)return "Wireless debugging off";
+        if(states.length>0&&states[0]==Event.WIFI_DOWN)return "Waiting for trusted Wi-Fi";
+        if(!wifiCandidate(states))return "Wi-Fi status unconfirmed";
+        if(states[2]!=Event.DEBUG_ON)return "Wireless debugging unconfirmed";
+        return "";
     }
     static String recovery(boolean auto,boolean provider,boolean supervisor,Event[] states){
         if(!supervisor)return "Recovery limited · supervisor unavailable";
         if(!auto)return "Supervisor connected · manual recovery";
         if(!provider)return "Recovery limited · Dev Mode unavailable";
-        if(!wifiCandidate(states))return "Recovery limited · no confirmed Wi-Fi ADB route";
-        if(states[2]!=Event.DEBUG_ON)return "Recovery limited · debugging unconfirmed";
+        String reason=obstacle(states);
+        if(!reason.isEmpty())return "Recovery limited · "+reason;
         return "Automatic recovery configured · access checked on demand";
     }
     static int engine(boolean responding,boolean confirmedLoss){
@@ -122,7 +134,7 @@ final class Diagnostics {
     static String report(String encoded,boolean armed,boolean online,boolean automatic,int recoveries,long total,long ongoing,Event... network){
         StringBuilder status=new StringBuilder();
         for(Event value:network)if(value!=null)status.append("\n").append(value.label);
-        return "Callbook 1.12 · Recorder diagnostics\n"+
+        return "Callbook 1.13 · Recorder diagnostics\n"+
             "Monitoring: "+(!armed?"Disarmed":online?"Connected":"Unavailable")+
             "\nRecovery: "+(automatic?"Automatic":"Manual")+
             "\nRecoveries: "+recoveries+

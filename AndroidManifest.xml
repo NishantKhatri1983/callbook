@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="local.teamsnote" android:versionCode="13" android:versionName="1.12">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="local.teamsnote" android:versionCode="14" android:versionName="1.13">
  <uses-sdk android:minSdkVersion="33" android:targetSdkVersion="36"/>
  <uses-permission android:name="android.permission.INTERNET"/>
  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>

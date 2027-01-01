@@ -96,6 +96,12 @@ The isolated instrumented suite also exercises socket closure during long idle w
 
 On a dedicated test profile, also verify that losing the listener while idle allows one replacement capture, notification revocation during a call stops recording, and an unsuccessful recovery followed by a connectivity change schedules one eligible retry. Check explicit Disarm, manual recovery and failure backoff. Test a short call immediately after reconnect. Use consenting participants only. During a long playback session, background and return via share and export. Check the paused position, speed and scroll offset. Change recordings and verify that the old position is discarded.
 
+## 1.13 reader and banking checks
+
+Run the isolated health plan on API 33. It also exercises the banking warning, cancellation, return to the disarmed health view and a check without enabling recording. The diagnostics instrumentation validates redaction, bounded structured logs, status separation and rejected inputs.
+
+To test transport on an authorized physical device, pair the separate diagnostics package using the documented pair command with `--qa` before enrolling production. Keep any production reader off during this isolated test to avoid a port conflict. Run `adb -s <serial> shell am instrument -w -e reader true local.callbook.diagnosticsqa/.Check`. While it waits, run `python -I tools/recorder.py verify --qa`. Verify anonymous denial, pin mismatch, invalid route, the three read operations, revocation and closed listener. The fixture uses a synthetic listener without audio access. Remove the isolated package. Repeat verify without the QA flag after enrolling the release with consent.
+
 ## 1.12 health and independence checks
 
 Use the isolated diagnostics package and health plan above. The portable suite covers readiness, USB debugging and mobile routes. Instrumentation serializes each status combination with Android Parcel, checks the withdrawal message and minute interval, and verifies test expiry, resets, recovery events and process ID redaction. The debug app cannot report through the production channel.

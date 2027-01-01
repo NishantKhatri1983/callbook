@@ -345,6 +345,17 @@ public class Check extends Instrumentation {
         check(data.getInt("recoveries",0)==1&&data.getLong("total",0)>=5000,"Recovery counted once");
         String snapshot=Health.report(c);
         check(snapshot.contains("Current PSS:")&&snapshot.contains("CPU since process start:")&&snapshot.contains("whole phone"),"Process snapshot scope");
+        String full=RecorderReport.json(c,"diagnostics");
+        check(!full.contains("PRIVATE")&&full.contains("RESTORED")&&full.contains("appPssKiB"),"Allowlisted reader export");
+        check(!RecorderReport.json(c,"status").contains("events")&&!RecorderReport.json(c,"logs").contains("battery"),"Separate views");
+        check(RecorderReport.events("1 OFFLINE 0\n2 PRIVATE 0\n3 MEMORY 0",1).length()==1,"Event cap and validation");
+        check(PrivateApi.tail("100.64.1.1")&&!PrivateApi.tail("100.128.0.1")&&!PrivateApi.tail("0.0.0.0")
+             &&!PrivateApi.tail("127.0.0.1")&&!PrivateApi.tail("100.64.1.256")&&!PrivateApi.tail("localhost"),"VPN-only addresses");
+        for(String request:new String[]{"POST /v1/status","GET /v1/diagnostics?token=bad","GET /v1/../calls","GET /v1/revoke","GET /v1/arm"}){
+            check(PrivateApi.request(new ByteArrayInputStream((request+" HTTP/1.1\r\n\r\n").getBytes()))==null,"Reject "+request);
+        }
+        check("logs".equals(PrivateApi.request(new ByteArrayInputStream("GET /v1/logs HTTP/1.1\r\n\r\n".getBytes()))),"Read logs");
+        check(PrivateApi.request(new ByteArrayInputStream(new byte[4096]))==null,"Bound request size");
         check(!snapshot.contains("PRIVATE")&&snapshot.contains("Monitoring restored"),"Report excludes free text");
         Health.event(c,Diagnostics.Event.RETRY);
         Intent share=Home.shareReport(snapshot);
@@ -363,6 +374,18 @@ public class Check extends Instrumentation {
     public void onStart(){
         Context c=getTargetContext();
         try{
+            if(args.containsKey("reader")&&c.getPackageName().equals("local.callbook.diagnosticsqa")){
+                class Fake extends Watch {Fake(){attachBaseContext(c);running=true;}}
+                Watch w=new Fake();Watch.self=w;
+                Watch.prefs(c).edit().putBoolean("requested",true).commit();
+                try{
+                    runOnMainSync(()->PrivateApi.refresh(w));
+                    await(()->PrivateApi.status(c).startsWith("Listening"),12,"VPN listener");
+                    await(()->PrivateApi.lastRead>0,45,"Authenticated read");
+                    SystemClock.sleep(4500);
+                }finally{runOnMainSync(()->{PrivateApi.revoke(c);w.running=false;Watch.self=null;Watch.prefs(c).edit().remove("requested").commit();});}
+                check(!PrivateApi.paired(c),"Reader revoked");finish(-1,report);return;
+            }
             if(args.containsKey("diagnostics")){diagnostics(c);finish(-1,report);return;}
             if(args.containsKey("qaWindow")){
                 Watch.prefs(c).edit().putLong("qaUntil",System.currentTimeMillis()+3600000L).commit();

@@ -11,7 +11,7 @@ foreach($file in $inputs){
     [IO.File]::WriteAllText($file.FullName,$source.Replace('local.teamsnote','local.callbook.diagnosticsqa'))
 }
 # Stable selectors only in the isolated test build. Keep production views untouched.
-$labels=@{settings='Settings';arm='Arm recorder';health='Recorder health';share='Share diagnostics';
+$labels=@{bank='Before banking';restore='Restore after banking';settings='Settings';arm='Arm recorder';health='Recorder health';share='Share diagnostics';
     sharehealth='Share health with Dev Mode';off='Sharing off';observe='Start 5-minute check';noresult='No independence check yet';
     check='Check now';empty='No recordings yet';back=([string][char]0x2039+'  Library')}
 $ids='<resources><item type="id" name="audit_blocked"/>'

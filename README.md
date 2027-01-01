@@ -1,5 +1,7 @@
 # Callbook
 
+See [private diagnostics and banking recovery](DIAGNOSTICS.md) for the v1.13 read-only API, supported event logs, limits and revocation.
+
 Callbook is an experimental Android recorder and audio library for authorized Microsoft Teams and WhatsApp calls. It stores audio on the phone, keeps the local microphone and remote playback on separate channels, and offers optional transcription and meeting notes.
 
 **Record only with permission from everyone involved and when workplace rules allow it.** Muting in a calling app may leave the local recording microphone active. Use **Mute here** in Callbook to silence the local track.

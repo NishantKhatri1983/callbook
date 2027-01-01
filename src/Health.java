@@ -57,7 +57,11 @@ final class Health {
     }
     static String support(Context c,Watch w){
         if(w==null||!w.running)return "Monitoring off";
-        if(engine(w)!=1)return "Recording unavailable · waiting for audio access";
+        if(engine(w)!=1){
+            String why=Diagnostics.obstacle(w.networkStatus());
+            if(why.isEmpty())why=AudioRecovery.enabled(c)?"Checking audio access":"Audio access offline";
+            return why+" · "+(AudioRecovery.enabled(c)?"Automatic recovery on":"Manual recovery");
+        }
         return Diagnostics.recovery(AudioRecovery.enabled(c),w.providerPresent,
             (w.features&Engine.SUPERVISED)!=0,w.networkStatus());
     }
@@ -92,7 +96,7 @@ final class Health {
                 +"\nConnections: "+w.connections+" · Idle packets: "+w.idlePackets)
             +"\nDevice battery: "+battery(c)+" (whole phone, not app drain)";
     }
-    private static String battery(Context c){
+    static String battery(Context c){
         try{
             BatteryManager manager=c.getSystemService(BatteryManager.class);
             int level=manager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);

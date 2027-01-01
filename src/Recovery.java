@@ -51,6 +51,7 @@ final class Recovery {
     static void disarm(Context c){disarm(c,Event.STOP);}
     static void disarm(Context c,Event reason){
         Watch.prefs(c).edit().putBoolean("requested",false).remove("armedAt").commit();
+        PrivateApi.stop(Watch.self);
         AudioRecovery.cancel();
         if(HealthSignal.enabled(c))HealthSignal.withdraw(c);
         HealthJob.cancel(c);

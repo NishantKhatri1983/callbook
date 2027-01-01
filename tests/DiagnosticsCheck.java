@@ -50,7 +50,7 @@ public class DiagnosticsCheck {
         check(Diagnostics.retryLabel(14_200).equals("15s"),"retry label seconds");
         check(Diagnostics.retryLabel(60_000).equals("1 min"),"retry label 1m");
         check(Diagnostics.retryLabel(241_000).equals("5 min"),"retry label ceil minutes");
-        check(Diagnostics.report("",true,true,true,0,0,0).startsWith("Callbook 1.12 "),"report version 1.12");
+        check(Diagnostics.report("",true,true,true,0,0,0).startsWith("Callbook 1.13 "),"report version 1.13");
         check(Diagnostics.usb("0")==Event.USB_OFF&&Diagnostics.usb("1")==Event.USB_ON&&Diagnostics.usb(null)==Event.USB_UNKNOWN,"USB observer");
         Event[] ready={Event.WIFI_UP,Event.WIFI,Event.DEBUG_ON,Event.USB_OFF};
         Event[] mobile={Event.WIFI_DOWN,Event.CELL,Event.DEBUG_ON,Event.USB_OFF};
@@ -61,6 +61,12 @@ public class DiagnosticsCheck {
         check(Diagnostics.recovery(true,false,true,ready).contains("Dev Mode unavailable"),"Provider unavailable");
         check(Diagnostics.recovery(false,true,true,ready).contains("manual"),"Preference respected");
         check(Diagnostics.engine(false,false)==0&&Diagnostics.engine(true,false)==1&&Diagnostics.engine(false,true)==2,"Only confirmed loss means stopped");
+        check(Diagnostics.developer("1")==Event.DEV_ON&&Diagnostics.developer(null)==Event.DEV_UNKNOWN,"Master switch readable");
+        check(Diagnostics.obstacle(mobile).contains("Wi-Fi"),"Green debugging without route");
+        check(Diagnostics.obstacle(new Event[]{Event.WIFI_DOWN,Event.CELL,Event.DEBUG_OFF}).startsWith("Wireless"),"Debugging disabled");
+        Event[] blocked={Event.WIFI_UP,Event.WIFI,Event.DEBUG_ON,Event.USB_OFF,Event.DEV_OFF};
+        check(!Diagnostics.wifiCandidate(blocked)&&Diagnostics.obstacle(blocked).startsWith("Developer"),"Master disabled");
+        check(Diagnostics.obstacle(ready).isEmpty(),"Recovery candidate");
         System.out.println(passed+" diagnostics checks passed");
     }
 }
