@@ -46,7 +46,7 @@ Both read-only transports include these additive fields in status and diagnostic
 | `recoveryTransport` | `LOCAL_SESSION` means Dev Mode recently confirmed a local grant for Callbook. `WIFI_VERIFIED` indicates recent Wi-Fi evidence. `WIFI_UNVERIFIED`, `UNAVAILABLE` and `UNKNOWN` indicate weaker or absent evidence. |
 | `mobileRecoveryAvailable` | True with a recent signed local grant while monitoring with Automatic enabled, including before leaving Wi-Fi. The provider rechecks permission for each action. |
 | `accessCheckAgeMs` | Age of the last valid pair of provider replies, or null if unavailable or at least 75 seconds old. |
-| `mobileSessionRemainingMs` | Null on Dev Mode 3.4. Only Dev Mode knows the deadline. |
+| `mobileSessionRemainingMs` | Null on Dev Mode 3.4 and 3.5. Both timed and automatic local access use the same reply. Only Dev Mode can display the selected mode and any deadline. |
 | `mobileRecoveryAttempts` | Requests sent with Wi-Fi disconnected and cellular data as the observed route. Includes retries. |
 | `mobileRecoverySuccesses` | Requests followed by a live engine handshake with no observed route interruption. A provider launch acknowledgment alone never counts. |
 | `lastMobileRecoveryMs` | Elapsed milliseconds from the most recent successful mobile request to verification, or null. |

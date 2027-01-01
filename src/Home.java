@@ -778,7 +778,7 @@ public class Home extends Activity {
         section("RECOVERY");
         LinearLayout provider=card();
         recoveryOptions(provider);
-        hint(provider,"For mobile recovery, start a local session on trusted Wi-Fi in Dev Mode and select Callbook recovery. Check expiry there. A session cannot renew itself or survive a banking pause.");
+        hint(provider,"On trusted Wi-Fi, open Dev Mode → Connect → Set up automatic service and select Callbook · Audio recovery. Dev Mode 3.5+ can keep it available without a timer. For a timed session, check expiry in Dev Mode. Banking Pause suspends access.");
         btn(provider,"Open Dev Mode",WHITE,this::openDevMode);
         btn(provider,"Audio access & recovery",WHITE,this::help);
         if(!p.getBoolean("requested",false))btn(provider,"Arm recorder",MINT,()->{go(0);arm();});
@@ -834,7 +834,7 @@ public class Home extends Activity {
                 render();
             });
         });
-        hint(panel,automatic?"Dev Mode Tiles uses paired Local ADB. For recovery away from Wi-Fi, select Callbook recovery when starting a local session in Dev Mode.":"Manual shell or LADB. Automatic uses Dev Mode Tiles on this phone.");
+        hint(panel,automatic?"Dev Mode Tiles uses paired Local ADB. For mobile recovery, authorize Callbook in its automatic service or a timed local session.":"Manual shell or LADB. Automatic uses Dev Mode Tiles on this phone.");
     }
     void help(){
         String cmd="unzip -p \"$(pm path --user 0 local.teamsnote | head -1 | cut -d: -f2)\" activate.sh | sh";

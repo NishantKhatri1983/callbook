@@ -89,11 +89,11 @@ The report contains local timestamps, fixed event descriptions, current monitori
 
 **Armed** describes the recorder right now. The line under it describes how Callbook could restart a stopped engine. **Recovery limited** means the running engine can still work, but a future restart may need your help. **Recording unavailable** means calls can be missed.
 
-1. On trusted Wi-Fi, between calls, enable **Automatic** recovery in Callbook. Open **Dev Mode → Connect → Local session**.
-2. Select the duration first. With Dev Mode 3.4 you can choose up to 12 hours. Select **Callbook recovery** for that session and wait for the service to reply. Leave Developer options and Wireless debugging enabled.
+1. On trusted Wi-Fi, between calls, enable **Automatic** recovery in Callbook. Open **Dev Mode → Connect**.
+2. In Dev Mode 3.5 or later choose **Set up automatic service → Callbook · Audio recovery → Enable** for remembered access with no fixed timeout. For temporary access choose **Local session**, set the duration first, then select Callbook recovery. Wait for the service to reply. Leave Developer options and Wireless debugging enabled.
 3. Open **Recorder health → Check now**. Look for **Armed · local session** while on Wi-Fi or **Armed · mobile recovery** when using mobile data. A VPN can obscure the network type.
 
-Callbook checks its own local access using the signed Dev Mode 3.2+ provider. The local session is optional. It can help restart the audio engine even after leaving Wi-Fi. A mobile connection alone cannot grant access. Check remaining time in Dev Mode. Version 3.4 reports current availability to Callbook without a deadline. Callbook drops stale evidence after 75 seconds and rechecks access on network changes and before fast mobile retries. It never starts or extends a session. Expiry, banking Pause or a reboot can require a new session on trusted Wi-Fi.
+Callbook checks its own local access using the signed Dev Mode 3.2+ provider. Local access is optional. It can help restart the audio engine even after leaving Wi-Fi. A mobile connection alone cannot grant access. Dev Mode 3.4 and 3.5 report availability without a deadline or session type. Check any timer there. Callbook drops stale evidence after 75 seconds and rechecks access on network changes and before fast mobile retries. It never starts or extends a session. Expiry, banking Pause or a reboot can require a return to trusted Wi-Fi.
 
 ### Banking Pause
 
