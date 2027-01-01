@@ -50,7 +50,17 @@ public class DiagnosticsCheck {
         check(Diagnostics.retryLabel(14_200).equals("15s"),"retry label seconds");
         check(Diagnostics.retryLabel(60_000).equals("1 min"),"retry label 1m");
         check(Diagnostics.retryLabel(241_000).equals("5 min"),"retry label ceil minutes");
-        check(Diagnostics.report("",true,true,true,0,0,0).startsWith("Callbook 1.11 "),"report version 1.11");
+        check(Diagnostics.report("",true,true,true,0,0,0).startsWith("Callbook 1.12 "),"report version 1.12");
+        check(Diagnostics.usb("0")==Event.USB_OFF&&Diagnostics.usb("1")==Event.USB_ON&&Diagnostics.usb(null)==Event.USB_UNKNOWN,"USB observer");
+        Event[] ready={Event.WIFI_UP,Event.WIFI,Event.DEBUG_ON,Event.USB_OFF};
+        Event[] mobile={Event.WIFI_DOWN,Event.CELL,Event.DEBUG_ON,Event.USB_OFF};
+        check(Diagnostics.wifiCandidate(ready)&&!Diagnostics.wifiCandidate(mobile),"Mobile data is not Wi-Fi");
+        check(Diagnostics.recovery(true,true,true,ready).contains("configured"),"Do not assume verified access");
+        check(Diagnostics.recovery(true,true,true,mobile).contains("limited"),"Mobile recovery limited");
+        check(Diagnostics.recovery(true,true,false,ready).contains("supervisor"),"Supervisor missing");
+        check(Diagnostics.recovery(true,false,true,ready).contains("Dev Mode unavailable"),"Provider unavailable");
+        check(Diagnostics.recovery(false,true,true,ready).contains("manual"),"Preference respected");
+        check(Diagnostics.engine(false,false)==0&&Diagnostics.engine(true,false)==1&&Diagnostics.engine(false,true)==2,"Only confirmed loss means stopped");
         System.out.println(passed+" diagnostics checks passed");
     }
 }

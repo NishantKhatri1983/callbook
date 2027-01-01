@@ -16,13 +16,13 @@ final class NetworkHistory {
     private final HashSet<Network> wifi=new HashSet<>();
     private boolean active,watchingWifi,watchingDefault,watchingDebug;
     private Network current;
-    private Event connection,route,debug;
+    private volatile Event connection,route,debug,usb;
 
     NetworkHistory(Context context){
         app=context.getApplicationContext();
         manager=app.getSystemService(ConnectivityManager.class);
     }
-    Event[] snapshot(){return new Event[]{connection,route,debug};}
+    Event[] snapshot(){return new Event[]{connection,route,debug,usb};}
     private final ConnectivityManager.NetworkCallback wifiCallback=new ConnectivityManager.NetworkCallback(){
         @Override public void onAvailable(Network n){wifi.add(n);updateWifi();}
         @Override public void onLost(Network n){wifi.remove(n);updateWifi();}
@@ -40,12 +40,17 @@ final class NetworkHistory {
         @Override public void onChange(boolean selfChange){updateDebug();}
     };
     private synchronized Event change(Event previous,Event value){
-        if(active&&previous!=value)Health.event(app,value);
+        if(active&&previous!=value){
+            Health.event(app,value);
+            if(previous!=null)main.post(Watch::refreshStatus);
+        }
         return value;
     }
     private void updateWifi(){
         Event prev=connection;
         connection=change(prev,wifi.isEmpty()?Event.WIFI_DOWN:Event.WIFI_UP);
+        if(active&&prev==Event.WIFI_UP&&connection==Event.WIFI_DOWN&&route==Event.CELL)
+            AudioRecovery.onConditionChanged(app,Event.RETRY_MOBILE,2500L);
         if(active&&prev==Event.WIFI_DOWN&&connection==Event.WIFI_UP)
             AudioRecovery.onConditionChanged(app,Event.RETRY_WIFI,2_500L);
     }
@@ -54,6 +59,8 @@ final class NetworkHistory {
         route=change(prev,caps==null?Event.NONE:Diagnostics.route(
             caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
             caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)));
+        if(active&&prev!=null&&prev!=Event.CELL&&route==Event.CELL&&connection!=Event.WIFI_UP)
+            AudioRecovery.onConditionChanged(app,Event.RETRY_MOBILE,2500L);
         if(active&&prev!=null&&prev!=Event.WIFI&&route==Event.WIFI)
             AudioRecovery.onConditionChanged(app,Event.RETRY_WIFI,2_500L);
     }
@@ -65,6 +72,10 @@ final class NetworkHistory {
             value=Diagnostics.debug(setting);
         }catch(RuntimeException inaccessible){}
         debug=change(prev,value);
+        Event wired=Event.USB_UNKNOWN;
+        try{wired=Diagnostics.usb(Settings.Global.getString(app.getContentResolver(),"adb_enabled"));}
+        catch(RuntimeException inaccessible){}
+        usb=change(usb,wired);
         if(active&&prev!=null&&prev!=Event.DEBUG_ON&&debug==Event.DEBUG_ON)
             AudioRecovery.onConditionChanged(app,Event.RETRY_DEBUG,1_200L);
     }
@@ -97,8 +108,12 @@ final class NetworkHistory {
         try{
             app.getContentResolver().registerContentObserver(Settings.Global.getUriFor("adb_wifi_enabled"),false,debugObserver);
             watchingDebug=true;
-            updateDebug();
-        }catch(RuntimeException unavailable){debug=change(debug,Event.DEBUG_UNKNOWN);}
+        }catch(RuntimeException unavailable){}
+        try{
+            app.getContentResolver().registerContentObserver(Settings.Global.getUriFor("adb_enabled"),false,debugObserver);
+            watchingDebug=true;
+        }catch(RuntimeException unavailable){}
+        updateDebug();
     }
     synchronized void stop(){
         active=false;

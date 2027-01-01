@@ -16,6 +16,7 @@ final class Health {
     static String duration(long ms){return Diagnostics.duration(ms);}
     static synchronized void event(Context c,long when,Event reason){
         SharedPreferences p=data(c);
+        Observation.note(c,when,reason,0);
         p.edit().putString("timeline",Diagnostics.add(p.getString("timeline",""),when,reason,0)).apply();
     }
     static void event(Context c,Event reason){event(c,System.currentTimeMillis(),reason);}
@@ -34,6 +35,7 @@ final class Health {
         SharedPreferences p=data(c);
         if(p.contains("down"))return;
         long tick=SystemClock.elapsedRealtime()-Math.max(0,System.currentTimeMillis()-when);
+        Observation.note(c,when,reason,0);
         p.edit().putLong("down",when).putLong("lastLoss",when).putString("reason",reason.label)
             .putLong("downTick",tick).putInt("downBoot",boot(c))
             .putString("timeline",Diagnostics.add(p.getString("timeline",""),when,reason,0)).apply();
@@ -42,20 +44,50 @@ final class Health {
         SharedPreferences p=data(c);
         if(!p.contains("down"))return;
         long gap=ongoing(c);
+        Observation.note(c,System.currentTimeMillis(),recovered?Event.RESTORED:Event.CLOSED,gap);
         p.edit().remove("down").remove("downTick").remove("downBoot").putLong("total",p.getLong("total",0)+gap)
             .putInt("recoveries",p.getInt("recoveries",0)+(recovered?1:0))
             .putString("timeline",Diagnostics.add(p.getString("timeline",""),System.currentTimeMillis(),
                 recovered?Event.RESTORED:Event.CLOSED,gap)).apply();
     }
-    static synchronized String report(Context c){
+    static int engine(Watch w){
+        if(w==null||!w.running)return 0;
+        boolean alive=connected();
+        return Diagnostics.engine(w.online&&alive&&!stale(w),!alive&&w.confirmedLoss);
+    }
+    static String support(Context c,Watch w){
+        if(w==null||!w.running)return "Monitoring off";
+        if(engine(w)!=1)return "Recording unavailable · waiting for audio access";
+        return Diagnostics.recovery(AudioRecovery.enabled(c),w.providerPresent,
+            (w.features&Engine.SUPERVISED)!=0,w.networkStatus());
+    }
+    static synchronized void identify(Context c,Watch w,long since,int pid,int parent){
+        SharedPreferences p=data(c);
+        int boot=boot(c);
+        boolean known=boot>=0&&p.getInt("identityBoot",-1)==boot;
+        if(!known||since!=p.getLong("engineBirth",-1)||pid!=p.getInt("enginePid",-1))
+            event(c,Event.ENGINE_NEW);
+        if(parent>1&&(!known||p.getInt("supervisorPid",-1)!=parent))event(c,Event.PARENT_NEW);
+        p.edit().putInt("identityBoot",boot).putLong("engineBirth",since)
+            .putInt("enginePid",pid).putInt("supervisorPid",parent).apply();
+        w.engineBirth=since;w.enginePid=pid;w.parentPid=parent;
+    }
+    static String identity(Watch w){
+        if(w==null||engine(w)!=1||w.engineBirth<=0)return "";
+        return "\nEngine PID   "+w.enginePid+" · "+duration(SystemClock.elapsedRealtime()-w.engineBirth)
+            +((w.features&Engine.SUPERVISED)!=0?"\nSupervisor PID   "+w.parentPid:"");
+    }
+    static String report(Context c){
+        long pss=Debug.getPss();
         SharedPreferences p=data(c);
         Watch w=Watch.self;
         return Diagnostics.report(p.getString("timeline",""),Watch.prefs(c).getBoolean("requested",false),
             w!=null&&w.running&&w.online&&connected()&&!stale(w),AudioRecovery.enabled(c),
             p.getInt("recoveries",0),p.getLong("total",0),ongoing(c),w==null?new Event[0]:w.networkStatus())
+            +"\n\n"+Observation.summary(c)
             +"\n\nApp process only (excludes shell audio)\nAge: "+(SystemClock.elapsedRealtime()-android.os.Process.getStartElapsedRealtime())+" ms"
             +"\nCPU since process start: "+android.os.Process.getElapsedCpuTime()+" ms"
-            +"\nCurrent PSS: "+Debug.getPss()+" KiB"
+            +"\nCurrent PSS: "+pss+" KiB"
             +(w==null?"":"\nListener age: "+(SystemClock.elapsedRealtime()-w.since)+" ms"
                 +"\nConnections: "+w.connections+" · Idle packets: "+w.idlePackets)
             +"\nDevice battery: "+battery(c)+" (whole phone, not app drain)";
@@ -69,7 +101,8 @@ final class Health {
         return "unavailable";
     }
     static synchronized void clearHistory(Context c){
-        data(c).edit().remove("timeline").remove("events").remove("reason").remove("lastLoss")
+        Observation.clear(c);
+        data(c).edit().remove("engineBirth").remove("enginePid").remove("identityBoot").remove("supervisorPid").remove("timeline").remove("events").remove("reason").remove("lastLoss")
             .remove("recoveries").remove("total").apply();
     }
     static synchronized void started(Context c,boolean manual){
@@ -103,6 +136,7 @@ final class Health {
         finishGap(c,false);
         data(c).edit().remove("session").apply();
         event(c,System.currentTimeMillis(),reason);
+        Observation.stop(c);
     }
     static boolean connected(){
         IBinder b=Link.recorder;
@@ -126,13 +160,19 @@ final class Health {
         if((w.supported&mask)==0)return "Offline";
         return (w.supported&mask)==mask?"Armed":"Limited";
     }
+    static String heading(Context c){
+        String state=state(c);
+        if(state.equals("Offline")||state.equals("Recovering"))return "Recording unavailable";
+        if(state.equals("Armed")&&support(c,Watch.self).startsWith("Recovery limited"))return "Armed · recovery limited";
+        return state;
+    }
     static String mode(Watch w){
-        if(w==null||!w.online)return "Disconnected";
+        if(engine(w)!=1)return "Disconnected";
         if((w.features&Engine.MODERN)==0)return "Previous engine";
         return (w.features&Engine.EVENTS)!=0?"Playback events + fallback":"Polling fallback";
     }
     static String supervisor(Watch w){
-        if(w==null||!w.online)return "Unconfirmed";
+        if(engine(w)!=1)return "Unconfirmed";
         if((w.features&Engine.MODERN)==0)return "Update audio session";
         return (w.features&Engine.SUPERVISED)!=0?"Connected":"Unavailable";
     }
@@ -148,6 +188,7 @@ final class Health {
         StringBuilder network=new StringBuilder();
         if(w!=null)for(Event value:w.networkStatus())if(value!=null)network.append("\nCurrent   ").append(value.label);
         return "Listener uptime   "+(w==null?"—":duration(SystemClock.elapsedRealtime()-w.since))+
+            identity(w)+"\n"+support(c,w)+
             "\nLast recovery   "+AudioRecovery.detail(c)+network+
             "\nAudio engine   "+mode(w)+"\nSupervisor   "+supervisor(w)+
             "\nLast response   "+time(w==null?0:w.lastResponse)+

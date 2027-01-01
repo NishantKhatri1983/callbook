@@ -34,7 +34,15 @@ final class Diagnostics {
         CELL("Mobile data active"), WIFI("Wi-Fi active"), OTHER("Other network active"),
         NONE("No active network"), UNKNOWN("Active network unknown"),
         DEBUG_ON("Wireless debugging on"), DEBUG_OFF("Wireless debugging off"),
-        DEBUG_UNKNOWN("Wireless debugging status unavailable");
+        DEBUG_UNKNOWN("Wireless debugging status unavailable"),
+        USB_ON("USB debugging on"), USB_OFF("USB debugging off"), USB_UNKNOWN("USB debugging status unavailable"),
+        ENGINE_NEW("New audio process connected"), PARENT_NEW("New supervisor detected"),
+        PARENT_OK("Supervisor connected"), BINDER_LOST("Audio process connection died"),
+        CONDITION_LOST("Recovery skipped because connectivity changed"),
+        RETRY_MOBILE("Mobile route changed, checking authorized recovery"),
+        TEST_START("Independence check started"), TEST_END("Independence check ended"),
+        TEST_GAP("Recording readiness interrupted"), TEST_OK("Recording ready at checkpoint"),
+        TEST_UNKNOWN("Recording readiness unconfirmed");
         final String label;
         Event(String text){label=text;}
     }
@@ -45,6 +53,24 @@ final class Diagnostics {
     }
     static Event route(boolean wifi,boolean mobile){
         return wifi?Event.WIFI:mobile?Event.CELL:Event.OTHER;
+    }
+    static Event usb(String value){
+        return "1".equals(value)?Event.USB_ON:"0".equals(value)?Event.USB_OFF:Event.USB_UNKNOWN;
+    }
+    static boolean wifiCandidate(Event[] states){
+        return states.length>=3&&states[0]!=Event.WIFI_DOWN&&states[2]!=Event.DEBUG_OFF
+            &&(states[0]==Event.WIFI_UP||states[1]==Event.WIFI);
+    }
+    static String recovery(boolean auto,boolean provider,boolean supervisor,Event[] states){
+        if(!supervisor)return "Recovery limited · supervisor unavailable";
+        if(!auto)return "Supervisor connected · manual recovery";
+        if(!provider)return "Recovery limited · Dev Mode unavailable";
+        if(!wifiCandidate(states))return "Recovery limited · no confirmed Wi-Fi ADB route";
+        if(states[2]!=Event.DEBUG_ON)return "Recovery limited · debugging unconfirmed";
+        return "Automatic recovery configured · access checked on demand";
+    }
+    static int engine(boolean responding,boolean confirmedLoss){
+        return responding?1:confirmedLoss?2:0;
     }
     static Event debug(String value){
         return "1".equals(value)?Event.DEBUG_ON:"0".equals(value)?Event.DEBUG_OFF:Event.DEBUG_UNKNOWN;
@@ -96,7 +122,7 @@ final class Diagnostics {
     static String report(String encoded,boolean armed,boolean online,boolean automatic,int recoveries,long total,long ongoing,Event... network){
         StringBuilder status=new StringBuilder();
         for(Event value:network)if(value!=null)status.append("\n").append(value.label);
-        return "Callbook 1.11 · Recorder diagnostics\n"+
+        return "Callbook 1.12 · Recorder diagnostics\n"+
             "Monitoring: "+(!armed?"Disarmed":online?"Connected":"Unavailable")+
             "\nRecovery: "+(automatic?"Automatic":"Manual")+
             "\nRecoveries: "+recoveries+

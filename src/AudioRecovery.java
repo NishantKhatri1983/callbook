@@ -27,17 +27,22 @@ final class AudioRecovery implements ServiceConnection {
         }
         void clear(){trigger=null;due=0;}
         static boolean available(Event[] states){
-            if(states.length!=3||states[2]==Event.DEBUG_OFF||states[0]==Event.WIFI_DOWN)return false;
-            return states[0]==Event.WIFI_UP||states[1]==Event.WIFI;
+            return Diagnostics.wifiCandidate(states);
+        }
+        static boolean available(Event trigger,Event[] states){
+            // Dev Mode alone verifies a user-started, authorized timed test.
+            // This request cannot start or extend a test or change any switches.
+            if(trigger==Event.RETRY_MOBILE)return states.length>=3&&states[1]==Event.CELL&&states[0]!=Event.WIFI_UP;
+            return available(states);
         }
     }
     private static final Edge pending=new Edge();
-    private final boolean triggered;
+    private final Event trigger;
     private final Context app;
     private boolean bound;
     private final Runnable timeout=()->finish(Event.TIMEOUT,false);
 
-    private AudioRecovery(Context c,boolean triggered){app=c.getApplicationContext();this.triggered=triggered;}
+    private AudioRecovery(Context c,Event trigger){app=c.getApplicationContext();this.trigger=trigger;}
     static ComponentName provider(Context c){
         PackageManager pm=c.getPackageManager();
         try{
@@ -76,6 +81,8 @@ final class AudioRecovery implements ServiceConnection {
         Health.data(c).edit().remove("providerStatus").apply();
         Health.event(c,System.currentTimeMillis(),enable?Event.AUTO:Event.MANUAL);
         if(enable)request(c,true);
+        Watch.refreshStatus();
+        HealthSignal.changed(c);
     }
     static long delay(int attempts){return attempts<=1?60_000L:attempts==2?300_000L:900_000L;}
     static long conditionDelay(long requestedWait,long sinceLastAttempt,long cooldown){
@@ -134,13 +141,13 @@ final class AudioRecovery implements ServiceConnection {
             return;
         }
         if(trigger!=null){
-            if(!Edge.available(w.networkStatus()))return;
+            if(!Edge.available(trigger,w.networkStatus()))return;
             Health.event(app,trigger);
             synchronized(Link.life){Link.life.notifyAll();}
         }else if(!manual&&(SystemClock.elapsedRealtime()<next||pending.trigger!=null))return;
         clearTrigger();
         lastAttempt=SystemClock.elapsedRealtime();
-        AudioRecovery op=new AudioRecovery(app,trigger!=null);
+        AudioRecovery op=new AudioRecovery(app,trigger);
         active=op;
         Health.event(app,manual?Event.MANUAL_RETRY:Event.RETRY);
         op.start();
@@ -158,7 +165,13 @@ final class AudioRecovery implements ServiceConnection {
         if(Watch.self==null||!Watch.self.running||!enabled(app)||!Watch.prefs(app).getBoolean("requested",false)||!Recovery.allowed(app)||Health.connected()){
             cancel();return;
         }
-        if(triggered&&!Edge.available(Watch.self.networkStatus())){finish(Event.PORT,false);return;}
+        if(trigger!=null&&!Edge.available(trigger,Watch.self.networkStatus())){
+            // The provider received nothing. Keep the previous backoff and failure count.
+            release();
+            Health.event(app,Event.CONDITION_LOST);
+            scheduleTrigger(app);
+            return;
+        }
         Message msg=Message.obtain(null,1);
         msg.replyTo=new Messenger(new Handler(Looper.getMainLooper(),reply->{
             if(active!=this)return true;

@@ -35,7 +35,16 @@ public class Watch extends Service {
         if(p.getInt("guardSource",-1)==id)return p.getBoolean("guardStop",false)?0:2;
         return p.getBoolean("mic",true)?1:2;
     }
-    volatile boolean running,online;
+    volatile boolean running,online,confirmedLoss,providerPresent;
+    volatile long engineBirth;
+    volatile int enginePid,parentPid;
+    static void refreshStatus(){
+        Watch w=self;
+        if(w==null||!w.running)return;
+        if(AudioRecovery.enabled(w))w.providerPresent=AudioRecovery.provider(w)!=null;
+        else w.providerPresent=false;
+        synchronized(w){if(w.online&&current==null)w.update(status);}
+    }
     volatile int supported,features;
     volatile long lastResponse;
     final long since=SystemClock.elapsedRealtime();
@@ -48,7 +57,8 @@ public class Watch extends Service {
     PowerManager.WakeLock lock;
     static SharedPreferences prefs(Context c){return c.getSharedPreferences("callbook",0);}
     static String health(){
-        if(Health.stale(self))return "Recorder unavailable";
+        Watch w=self;
+        if(w!=null&&w.running&&(!w.online||!Health.connected()||Health.stale(w)))return "Recording unavailable";
         return status;
     }
     static void channels(Context c){
@@ -74,9 +84,12 @@ public class Watch extends Service {
     }
     Notification build(){
         boolean rec=current!=null;
+        String title=health();
+        String support=Health.support(this,this);
+        if("Armed".equals(title)&&support.startsWith("Recovery limited"))title="Armed · recovery limited";
         Notification.Builder n=new Notification.Builder(this,CH).setSmallIcon(R.drawable.wave)
-           .setContentTitle(rec?"Recording • "+route:status)
-           .setContentText(rec?(mute?"Remote only • Callbook mic off":"Local mic on, even if muted in the call"):"Callbook  •  Tap to manage")
+           .setContentTitle(rec?"Recording • "+route:title)
+           .setContentText(rec?(mute?"Remote only • Callbook mic off":"Local mic on, even if muted in the call"):support)
            .setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open(this,current))
            .setVisibility(Notification.VISIBILITY_PRIVATE).setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
         if(rec){
@@ -134,11 +147,14 @@ public class Watch extends Service {
         running=true;self=this;
         if(manual||!prefs(this).contains("armedAt"))
             prefs(this).edit().putBoolean("requested",true).putLong("armedAt",System.currentTimeMillis()).commit();
+        Observation.resume(this);
         Health.started(this,manual);
+        providerPresent=AudioRecovery.enabled(this)&&AudioRecovery.provider(this)!=null;
         network=new NetworkHistory(this);
         network.start();
         HealthJob.schedule(this);
         AudioRecovery.consumePending(this);
+        HealthSignal.changed(this);
         new Thread(this::loop,"CallbookMonitor").start();
         return START_STICKY;
     }
@@ -176,12 +192,15 @@ public class Watch extends Service {
         if(offlineSince<0){
             offlineSince=now;
             Event loss=Diagnostics.loss(online,Health.connected());
+            confirmedLoss=loss==Event.ENGINE_STOPPED||(!Health.connected()&&confirmedLoss);
             online=false;
             Health.lost(this,System.currentTimeMillis(),loss);
             update("Reconnecting audio");
+            HealthSignal.changed(this);
         }else if(!warned&&now-offlineSince>=15000){
             warned=true;
             update("Audio access offline");
+            if(!Health.connected())HealthSignal.changed(this);
             String text=AudioRecovery.enabled(this)
                 ?AudioRecovery.detail(this)+". Callbook retries automatically when Wi-Fi or Wireless debugging returns."
                 :"Tap to restore phone audio access. Callbook will keep checking.";
@@ -242,7 +261,7 @@ public class Watch extends Service {
         }
         void waitForData(int timeout)throws IOException{
             try{
-                if(android.system.Os.poll(poll,timeout)==0)throw new java.net.SocketTimeoutException("Audio stalled");
+                if(Engine.poll(poll,timeout)==0)throw new java.net.SocketTimeoutException("Audio stalled");
             }catch(android.system.ErrnoException e){throw new IOException(e);}
         }
         public int read()throws IOException{
@@ -266,7 +285,7 @@ public class Watch extends Service {
             Stream stream=new Stream(s.getFileDescriptor());
             DataInputStream in=new DataInputStream(stream);
             Controls controls=new Controls();
-            out.writeByte(mask()|Engine.TELEMETRY);
+            out.writeByte(mask()|Engine.TELEMETRY|Engine.IDENTITY);
             byte[] pcm=null;long checked=0;
             while(running){
                 int packet=in.readUnsignedByte();if(!running)return;
@@ -285,9 +304,15 @@ public class Watch extends Service {
                     connections++;
                     int info=in.readUnsignedByte();
                     supported=info&3;
-                    features=info&~3;
+                    features=info&~(3|Engine.IDENTITY);
+                    if((info&Engine.IDENTITY)!=0){
+                        long born=in.readLong();
+                        int pid=in.readInt(),parent=in.readInt();
+                        Health.identify(this,this,born,pid,(features&Engine.SUPERVISED)!=0?parent:0);
+                    }else{engineBirth=0;enginePid=parentPid=0;}
                     if((mask()&supported)==0)throw new IOException("No supported apps");
-                    offlineSince=-1;warned=false;online=true;
+                    offlineSince=-1;warned=false;online=true;confirmedLoss=false;
+                    HealthSignal.changed(this);
                     Health.event(this,Event.READY);
                     Health.finishGap(this,true);
                     AudioRecovery.ready(this);
@@ -300,8 +325,11 @@ public class Watch extends Service {
                         Health.event(this,lastResponse,Event.SUPERVISOR);
                         Recovery.alert(this,"Audio recovery unavailable","Start a fresh phone audio session to restore automatic recovery.");
                     }
+                    if((previous&Engine.SUPERVISED)==0&&(features&Engine.SUPERVISED)!=0)
+                        Health.event(this,Event.PARENT_OK);
+                    Observation.packet(this);
                     String state=ready();
-                    if(!state.equals(status))update(state);
+                    if(!state.equals(status)||((previous^features)&Engine.SUPERVISED)!=0)update(state);
                     idlePackets++;
                     boolean guarded=controls.idle(this,op==Engine.SKIPPING,SystemClock.elapsedRealtime());
                     out.writeByte(mask()|(guarded?Engine.GUARD_PENDING:0));
@@ -327,10 +355,12 @@ public class Watch extends Service {
                     int flags=in.readUnsignedByte();in.readFully(pcm);
                     if((flags&1)==0&&!mute){mute=true;update("Remote only");}
                     if((flags&2)!=0&&!status.contains("silenced")){update("Playback silenced");Store.put(current,"warning","Android silenced remote audio during this call");}
+                    Observation.packet(this);
                     session.block(pcm);out.writeByte(skip?0:mute?2:1);
                     gap=false;
                     if(++blocks%50==0||blocks==2)qa(this,"frames="+blocks+" micPeak="+session.mic+" remotePeak="+session.other+" flags="+flags);
                 }else if(op==Engine.GAP){
+                    Observation.packet(this);
                     if(!gap){gap=true;qa(this,"Voice playback stopped • waiting for teardown");}
                     out.writeByte(skip?0:mute?2:1);
                 }else if(op==Engine.END){

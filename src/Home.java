@@ -28,6 +28,10 @@ public class Home extends Activity {
     MediaPlayer mp;
     TextView elapsed,play,status,detail,healthState,healthSummary,history;
     long nextHealth;
+    static final int AMBER=0xffffc678;
+    String lastSupport="";
+    TextView observation,checkAction,signalState;
+    boolean generatingReport;
     String displayedEvents;
     boolean showAllEvents;
     Wave wave;
@@ -123,6 +127,7 @@ public class Home extends Activity {
         }
         release();
         status=null;elapsed=null;play=null;wave=null;detail=null;healthState=null;healthSummary=null;history=null;
+        observation=null;checkAction=null;signalState=null;
         scroll=null;box=null;page.removeAllViews();
     }
     public void onTrimMemory(int level){
@@ -136,7 +141,7 @@ public class Home extends Activity {
             if(!screenOn)return;
             String now=Watch.health();
             if(screen==3&&SystemClock.uptimeMillis()>=nextHealth)refreshHealth();
-            if(screen==0&&(!now.equals(last)||revision!=Store.version)||screen==1&&revision!=Store.version)render();
+            if(screen==0&&(!now.equals(last)||revision!=Store.version||!lastSupport.equals(Health.support(Home.this,Watch.self)))||screen==1&&revision!=Store.version)render();
             if(status!=null&&Watch.current!=null)status.setText("●  "+Watch.route+"   "+Store.time((System.currentTimeMillis()-Watch.start)/1000));
             if(mp!=null&&elapsed!=null){
                 int ms=mp.getCurrentPosition();elapsed.setText(Store.time(ms/1000)+"   /   "+Store.time(mp.getDuration()/1000));
@@ -178,18 +183,28 @@ public class Home extends Activity {
     public void onRequestPermissionsResult(int code,String[] a,int[] res){super.onRequestPermissionsResult(code,a,res);if(code==4&&pending){pending=false;if(res.length>0&&res[0]==0)arm();else toast("Notifications are required for visible recording");}}
     void control(String action){startService(new Intent(this,Watch.class).setAction(action));handler.postDelayed(this::render,300);}
     void library(){
-        boolean running=Watch.self!=null,rec=Watch.current!=null;
-        LinearLayout top=card();top.setBackground(bg(0xff173134,23));
-        label(top,"CALL RECORDER",12,MINT,true).setLetterSpacing(.13f);
-        status=label(top,last,24,rec?RED:WHITE,true);
+        Watch w=Watch.self;
+        boolean running=w!=null&&w.running,rec=Watch.current!=null;
+        lastSupport=Health.support(this,w);
+        boolean down=last.contains("unavailable")||last.contains("silenced")||(!running&&p.getBoolean("requested",false));
+        boolean limited=lastSupport.startsWith("Recovery limited")||last.startsWith("Only one");
+        int accent=down?RED:limited?AMBER:MINT;
+        LinearLayout top=card();top.setBackground(bg(down?0xff361f29:limited?0xff322c22:0xff173134,23));
+        label(top,"CALL RECORDER",12,accent,true).setLetterSpacing(.13f);
+        status=label(top,down?"Recording unavailable":last,24,rec?RED:WHITE,true);
+        if(running){
+            if(down)label(top,last.contains("silenced")?"Android silenced the remote audio.":"Call detection paused · calls may be missed",14,RED,true);
+            else label(top,lastSupport,14,accent,true);
+        }
         String sources=(p.getBoolean("teams",true)?"Teams":"")+(p.getBoolean("wa",true)?(p.getBoolean("teams",true)?"  +  ":"")+"WhatsApp":"");
         hint(top,rec?(Watch.mute?"Recording remote audio only":"Local microphone on • independent of call mute"):(sources.isEmpty()?"Select a calling app in Settings":sources)+"   ·   "+(p.getBoolean("live",false)?"Live API":"On this phone"));
         LinearLayout controls=row(top);
         if(rec){btn(controls,"Open call",MINT,()->{selected=Watch.current;if(selected!=null)go(1);});btn(controls,"Stop",RED,()->control("stop"));}
         else if(running)btn(controls,"Disarm",WHITE,()->confirm("Disarm call monitoring?","Callbook will stop watching for Teams and WhatsApp calls until you arm it again.","Disarm",()->control("off")));
         else btn(controls,"Arm recorder",MINT,this::arm);
-        if(last.contains("offline"))hint(top,"Call detection is paused. Restore phone audio access. Re-arming alone cannot restart the audio process.");
-        if(last.contains("offline")||last.contains("unavailable")){
+        if(running&&!down&&limited)btn(top,"Recorder health",WHITE,()->go(3));
+        if(down&&!rec){
+            hint(top,"Last interruption   "+Health.time(Health.data(this).getLong("lastLoss",0)));
             if(AudioRecovery.enabled(this)){
                 hint(top,AudioRecovery.detail(this));
                 btn(top,"Retry recovery",MINT,()->{control("retry");toast("Retrying audio recovery…");});
@@ -636,9 +651,14 @@ public class Home extends Activity {
     }
     void refreshHealth(){
         nextHealth=SystemClock.uptimeMillis()+2500;
-        String state=Health.state(this);
+        if(screen!=3||healthState==null||stopped)return;
+        String state=Health.heading(this);
         healthState.setText(state);
-        healthState.setTextColor(RecorderTile.active(state)?MINT:state.equals("Disarmed")?DIM:RED);
+        healthState.setTextColor(state.contains("limited")||state.equals("Limited")?AMBER:
+            RecorderTile.active(state)?MINT:state.equals("Disarmed")?DIM:RED);
+        observation.setText(Observation.summary(this));
+        checkAction.setText(Observation.active(this)?"End check":"Start 5-minute check");
+        signalState.setText(HealthSignal.enabled(this)?HealthSignal.status:"Sharing off");
         healthSummary.setText(Health.details(this));
         SharedPreferences data=Health.data(this);
         String encoded=data.getString("timeline","");
@@ -656,7 +676,17 @@ public class Home extends Activity {
             .putExtra(Intent.EXTRA_TEXT,snapshot);
     }
     void diagnostics(){
-        String snapshot=Health.report(this);
+        if(generatingReport)return;
+        generatingReport=true;
+        new Thread(()->{
+            try{
+                String snapshot=Health.report(getApplicationContext());
+                runOnUiThread(()->{if(screenOn&&screen==3&&!isDestroyed()&&!isFinishing())preview(snapshot);});
+            }catch(RuntimeException failed){runOnUiThread(()->{if(screenOn)toast("Could not prepare diagnostics");});}
+            finally{runOnUiThread(()->generatingReport=false);}
+        },"CallbookReport").start();
+    }
+    void preview(String snapshot){
         new AlertDialog.Builder(this).setTitle("Review diagnostics").setMessage(snapshot)
             .setNegativeButton("Cancel",null).setPositiveButton("Choose app",(dialog,which)->{
                 try{startActivity(Intent.createChooser(shareReport(snapshot),"Share diagnostics"));}
@@ -666,7 +696,6 @@ public class Home extends Activity {
     void healthPage(){
         LinearLayout top=card();
         healthState=label(top,"",25,MINT,true);
-        hint(top,"Last response shows when the phone audio engine last contacted Callbook. Android may defer the 15-minute health job while asleep.");
         LinearLayout actions=row(top);
         btn(actions,"Check now",MINT,()->{
             HealthJob.check(this,false);
@@ -675,10 +704,35 @@ public class Home extends Activity {
         });
         btn(actions,"Add tile",WHITE,this::addTile);
         btn(top,"Share diagnostics",WHITE,this::diagnostics);
-        hint(top,"Review a text report before sharing. It includes event times, connectivity changes, app CPU time, memory and phone charge. No audio, transcripts, addresses or credentials.");
-        recoveryOptions(top);
-        btn(top,"Audio access & recovery",WHITE,this::help);
-        if(!p.getBoolean("requested",false))btn(top,"Arm recorder",MINT,()->{go(0);arm();});
+        hint(top,"Preview events, connectivity and performance. No audio or transcripts.");
+        section("INDEPENDENCE CHECK");
+        LinearLayout test=card();
+        checkAction=btn(test,"Start 5-minute check",WHITE,()->{
+            if(Observation.active(this))Observation.stop(this);
+            else if(!Health.state(this).equals("Armed")){toast("Start when Armed and between calls");return;}
+            else Observation.start(this);
+            refreshHealth();
+        });
+        hint(test,"Start while Armed, between calls. Change networks, then return to see if the engine responded. Turning off debugging may interrupt recording.");
+        observation=label(test,Observation.summary(this),14,WHITE,false);
+        hint(test,"Checks readiness only. No audio or settings changes. Newest events first.");
+        section("DEV MODE");
+        LinearLayout sharing=card();
+        boolean share=HealthSignal.enabled(this);
+        signalState=label(sharing,share?HealthSignal.status:"Sharing off",15,share?MINT:DIM,true);
+        hint(sharing,"Optional with Dev Mode 2.7+. Reports engine status and the automatic recovery preference. Recording works without sharing.");
+        btn(sharing,share?"Stop sharing health":"Share health with Dev Mode",share?WHITE:MINT,()->{
+            if(HealthSignal.enabled(this)){HealthSignal.configure(this,false);render();return;}
+            if(HealthSignal.receiver(this)==null){toast("Signed Dev Mode 2.7 or later required");return;}
+            confirm("Share recorder health?","While monitoring, send engine status and your recovery preference to Dev Mode on changes and about once a minute. Dev Mode can relay these to your computer if its reporting is enabled. No audio, calls, addresses or transcripts. Disarm or stop sharing to withdraw the status. It expires after 90 seconds.","Enable sharing",()->{
+                HealthSignal.configure(this,true);render();
+            });
+        });
+        section("RECOVERY");
+        LinearLayout provider=card();
+        recoveryOptions(provider);
+        btn(provider,"Audio access & recovery",WHITE,this::help);
+        if(!p.getBoolean("requested",false))btn(provider,"Arm recorder",MINT,()->{go(0);arm();});
         section("MONITORING");
         LinearLayout info=card();
         healthSummary=label(info,"",14,WHITE,false);
@@ -696,7 +750,7 @@ public class Home extends Activity {
         hint(events,"Newest first. Up to 120 events while monitoring. Wireless debugging shows the Android switch when readable. It does not confirm a working connection.");
         btn(events,showAllEvents?"Show latest 20":"Show all events",WHITE,()->{showAllEvents=!showAllEvents;render();});
         btn(events,"Clear history",WHITE,()->{
-            confirm("Clear diagnostic history?","This resets past events, recoveries and downtime. Any current interruption will continue to be timed.","Clear",()->{
+            confirm("Clear diagnostic history?","This clears independence checks, past events, recoveries and downtime. Any current interruption will continue to be timed.","Clear",()->{
                 Health.clearHistory(this);
                 displayedEvents=null;
                 refreshHealth();

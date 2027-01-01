@@ -19,6 +19,26 @@ public class Link extends ContentProvider {
             recorder=b;
             life.notifyAll();
         }
+        try{
+            b.linkToDeath(()->{
+                synchronized(life){
+                    if(recorder!=b)return;
+                    recorder=null;
+                    life.notifyAll();
+                }
+                new Handler(Looper.getMainLooper()).post(()->{
+                    Watch w=Watch.self;
+                    if(w==null||!w.running||recorder!=null)return;
+                    w.confirmedLoss=true;
+                    Health.event(w,Diagnostics.Event.BINDER_LOST);
+                    w.resetSocket();
+                    w.update(Watch.status);
+                    HealthSignal.changed(w);
+                });
+            },0);
+        }catch(RemoteException gone){
+            synchronized(life){if(recorder==b)recorder=null;}
+        }
         // Leave the shell Binder transaction before making any Android service calls.
         Context app=getContext().getApplicationContext();
         new Handler(Looper.getMainLooper()).post(()->Recovery.restore(app));

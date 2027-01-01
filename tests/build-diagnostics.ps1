@@ -12,8 +12,9 @@ foreach($file in $inputs){
 }
 # Stable selectors only in the isolated test build. Keep production views untouched.
 $labels=@{settings='Settings';arm='Arm recorder';health='Recorder health';share='Share diagnostics';
+    sharehealth='Share health with Dev Mode';off='Sharing off';observe='Start 5-minute check';noresult='No independence check yet';
     check='Check now';empty='No recordings yet';back=([string][char]0x2039+'  Library')}
-$ids='<resources>'
+$ids='<resources><item type="id" name="audit_blocked"/>'
 $hooks=''
 foreach($name in $labels.Keys){
     $ids+='<item type="id" name="audit_'+$name+'"/>'
@@ -23,6 +24,8 @@ foreach($name in $labels.Keys){
 [IO.File]::WriteAllText("$stage\res\values\audit.xml",$ids+'</resources>')
 $homeSource="$stage\src\Home.java"
 $needle='TextView v=new TextView(this);'
-[IO.File]::WriteAllText($homeSource,[IO.File]::ReadAllText($homeSource).Replace($needle,$needle+$hooks))
+$feedback='toast("Start when Armed and between calls");'
+$debug=[IO.File]::ReadAllText($homeSource).Replace($needle,$needle+$hooks)
+[IO.File]::WriteAllText($homeSource,$debug.Replace($feedback,'checkAction.setId(R.id.audit_blocked);'+$feedback))
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$stage\build.ps1" -TestBuild
 exit $LASTEXITCODE

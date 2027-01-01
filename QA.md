@@ -95,3 +95,11 @@ Run the isolated diagnostics build above with the offline API 33 TinyDroid plan 
 The isolated instrumented suite also exercises socket closure during long idle waits, callback coalescing, an active read timeout under a bounded wake lock, Stop and Mute at the grace boundary for each source, network edge coalescing, watchdog replacement, synthetic AAC seeking and read-only sharing. Check awake and elapsed timeout measurements separately. The suite does not start a shell engine, use a real call or send audio.
 
 On a dedicated test profile, also verify that losing the listener while idle allows one replacement capture, notification revocation during a call stops recording, and an unsuccessful recovery followed by a connectivity change schedules one eligible retry. Check explicit Disarm, manual recovery and failure backoff. Test a short call immediately after reconnect. Use consenting participants only. During a long playback session, background and return via share and export. Check the paused position, speed and scroll offset. Change recordings and verify that the old position is discarded.
+
+## 1.12 health and independence checks
+
+Use the isolated diagnostics package and health plan above. The portable suite covers readiness, USB debugging and mobile routes. Instrumentation serializes each status combination with Android Parcel, checks the withdrawal message and minute interval, and verifies test expiry, resets, recovery events and process ID redaction. The debug app cannot report through the production channel.
+
+With consent on a signed installation, enable health sharing and compare the engine and preference fields with the Dev Mode receiver. Check renewal, stale expiry and withdrawal separately. A status-only report should carry no debugging port. Do not start remote ADB for this check.
+
+Start an independence check while idle and Armed. Compare the most recent verified engine response with the Wi-Fi and debugging transitions. A missed status report is inconclusive. Verify actual recording separately with consenting participants. Keep the phone on an authorized connection during updates.

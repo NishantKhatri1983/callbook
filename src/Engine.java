@@ -19,6 +19,9 @@ public final class Engine {
     // Only a client requesting telemetry gets extended READY and idle packets.
     static final int TELEMETRY=128, EVENTS=16, SUPERVISED=32, MODERN=64;
     static final int IDLE_MS=30_000, SKIP_MS=2500, RECV_MS=40_000, CAP_TTL_MS=60_000;
+    // Optional READY extension. Older clients and engines keep the original packet size.
+    static final int IDENTITY=8;
+    private static final long born=SystemClock.elapsedRealtime();
     private static long capCheckedAt=-CAP_TTL_MS;
     private static boolean supervisedCache;
     static int capabilities(boolean events){
@@ -40,6 +43,17 @@ public final class Engine {
         p.fd=fd;p.events=(short)OsConstants.POLLIN;
         return p;
     }
+    static int poll(StructPollfd[] events,int timeout)throws ErrnoException{
+        long deadline=SystemClock.uptimeMillis()+timeout;
+        for(;;){
+            try{return Os.poll(events,timeout);}
+            catch(ErrnoException interrupted){
+                if(interrupted.errno!=OsConstants.EINTR)throw interrupted;
+                timeout=(int)(deadline-SystemClock.uptimeMillis());
+                if(timeout<=0)return 0;
+            }
+        }
+    }
     // One outstanding byte at most. A peer close and a playback change both wake poll.
     static final class IdleSignal implements AutoCloseable {
         final ParcelFileDescriptor[] pipe=ParcelFileDescriptor.createPipe();
@@ -55,7 +69,7 @@ public final class Engine {
             catch(Exception failure){close();}
         }
         void await(int timeout)throws Exception{
-            if(Os.poll(events,timeout)==0)return;
+            if(poll(events,timeout)==0)return;
             // No further client input is valid until the next server packet.
             if(events[0].revents!=0)throw new EOFException("Listener disconnected");
             synchronized(this){
@@ -202,7 +216,7 @@ public final class Engine {
                 DataInputStream in=new DataInputStream(new FileInputStream(peer));
                 int request=in.readUnsignedByte();
                 try(Changes changes=new Changes(peer)){
-                    serve(in,new DataOutputStream(new FileOutputStream(peer)),request&3,(request&TELEMETRY)!=0,changes);
+                    serve(in,new DataOutputStream(new FileOutputStream(peer)),request&3,(request&TELEMETRY)!=0,(request&IDENTITY)!=0,changes);
                 }
             }catch(Exception ex){System.out.println("Session ended "+ex);}
             finally{
@@ -211,12 +225,18 @@ public final class Engine {
             }
         }
     }
-    static void serve(DataInputStream in,DataOutputStream out,int mask,boolean extended,Changes changes)throws Exception{
+    static void serve(DataInputStream in,DataOutputStream out,int mask,boolean extended,boolean identity,Changes changes)throws Exception{
         long connected=SystemClock.elapsedRealtime(),guardDeadline=0;
         int supported=(ids[0]>=10000?1:0)|(ids[1]>=10000?2:0);
         // A live socket alone does not prove that playback queries still work.
         int id=detect(mask);
-        out.writeByte(READY);out.writeByte(supported|(extended?capabilities(changes.registered):0));
+        out.writeByte(READY);
+        out.writeByte(supported|(extended?capabilities(changes.registered):0)|(identity?IDENTITY:0));
+        if(identity){
+            out.writeLong(born);
+            out.writeInt(android.os.Process.myPid());
+            out.writeInt(Os.getppid());
+        }
         int skip=-1;
         long skippedAt=0;
         while(mask!=0){

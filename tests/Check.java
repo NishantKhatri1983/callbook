@@ -256,9 +256,56 @@ public class Check extends Instrumentation {
             }finally{restored.release();}
         }finally{Store.remove(ss.dir);}
     }
+    void statusChecks(Context c)throws Exception{
+        check(!HealthSignal.enabled(c),"Health sharing off on fresh profile");
+        check(HealthSignal.receiver(c)==null,"QA identity cannot use real provider");
+        for(int engine=0;engine<=2;engine++)for(int pref=1;pref<=2;pref++){
+            Message msg=HealthSignal.message(engine,pref);
+            Parcel wire=Parcel.obtain();
+            try{
+                msg.writeToParcel(wire,0);wire.setDataPosition(0);
+                Message copy=Message.CREATOR.createFromParcel(wire);
+                check(copy.what==301&&copy.arg1==engine&&copy.arg2==pref&&copy.obj==null&&
+                    copy.replyTo==null&&copy.peekData()==null,"Health wire format "+engine+" "+pref);
+                copy.recycle();
+            }finally{wire.recycle();msg.recycle();}
+        }
+        Message withdrawal=HealthSignal.message(0,0);
+        check(withdrawal.what==301&&withdrawal.arg1==0&&withdrawal.arg2==0,"Health withdrawal");
+        withdrawal.recycle();
+        try{HealthSignal.message(3,1);throw new AssertionError("Invalid state accepted");}
+        catch(IllegalArgumentException expected){check(true,"Invalid state rejected");}
+        check(!HealthSignal.due(11,11,59999)&&HealthSignal.due(11,11,60000)&&HealthSignal.due(11,21,0),"Health pacing and changes");
+        check(RecorderTile.active("Armed · recovery limited")&&!RecorderTile.active("Recording unavailable"),"Tile separates readiness");
+        Diagnostics.Event[] mobile={Diagnostics.Event.WIFI_DOWN,Diagnostics.Event.CELL,Diagnostics.Event.DEBUG_OFF,Diagnostics.Event.USB_OFF};
+        check(AudioRecovery.Edge.available(Diagnostics.Event.RETRY_MOBILE,mobile)&&
+            !AudioRecovery.Edge.available(Diagnostics.Event.RETRY_WIFI,mobile),"Only mobile trigger can ask provider on cellular");
+        Health.clearHistory(c);
+        Observation.start(c);
+        check(Observation.active(c)&&Observation.remaining(c)>0,"Bounded local check");
+        for(Diagnostics.Event e:mobile)Health.event(c,e);
+        Health.lost(c,System.currentTimeMillis(),Diagnostics.Event.ENGINE_STOPPED);
+        Health.finishGap(c,true);
+        Observation.stop(c);
+        String result=Observation.summary(c);
+        check(result.contains("Recording readiness unconfirmed"),"No cached success after a pending change");
+        check(!Observation.active(c)&&result.contains("USB debugging off")&&result.contains("Mobile data active")
+            &&result.contains("Monitoring restored")&&result.contains("Audio engine stopped"),"Local check keeps transitions");
+        Observation.start(c);
+        c.getSharedPreferences("observation",0).edit().putLong("start",SystemClock.elapsedRealtime()-Observation.WINDOW-1).apply();
+        check(Observation.summary(c).contains("check ended")&&!Observation.active(c),"Check expires without a running timer");
+        Health.clearHistory(c);
+        check(Observation.summary(c).contains("No independence"),"Check cleared");
+        Watch w=new Watch();
+        Health.identify(c,w,100,101,102);
+        check(w.enginePid==101&&w.parentPid==102&&w.engineBirth==100,"Engine identity");
+        String reportText=Health.report(c);
+        check(!reportText.contains("Engine PID")&&!reportText.contains("Supervisor PID"),"PIDs stay local");
+        Health.clearHistory(c);
+    }
     void diagnostics(Context c)throws Exception{
         if(!c.getPackageName().equals("local.callbook.diagnosticsqa"))throw new AssertionError("Use isolated diagnostics QA package");
-        timing(c);bookmark(c);
+        statusChecks(c);timing(c);bookmark(c);
         Health.clearHistory(c);
         check(!Recovery.shouldDisarm(ApplicationExitInfo.REASON_USER_REQUESTED,"remove task"),"Swipe from Recents keeps armed");
         check(!Recovery.shouldDisarm(ApplicationExitInfo.REASON_USER_REQUESTED,"stop local.teamsnote due to finished inst"),"Instrumentation exit keeps armed");
@@ -286,7 +333,7 @@ public class Check extends Instrumentation {
         try{
             waitForIdleSync();
             String initial=data.getString("timeline","");
-            check(initial.contains(" WIFI_")&&initial.contains(" DEBUG_"),"Network and debugging baseline");
+            check(initial.contains(" WIFI_")&&initial.contains(" DEBUG_")&&initial.contains(" USB_"),"Network and debugging baseline");
             check(observer.snapshot()[1]!=null,"Default transport observed");
             check(!initial.contains("PRIVATE"),"Structured history");
         }finally{runOnMainSync(observer::stop);}

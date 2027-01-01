@@ -52,6 +52,7 @@ final class Recovery {
     static void disarm(Context c,Event reason){
         Watch.prefs(c).edit().putBoolean("requested",false).remove("armedAt").commit();
         AudioRecovery.cancel();
+        if(HealthSignal.enabled(c))HealthSignal.withdraw(c);
         HealthJob.cancel(c);
         Health.stopped(c,reason);
         clear(c);

@@ -12,7 +12,7 @@ public class RecorderTile extends TileService {
         public void run(){
             Tile tile=getQsTile();
             if(tile==null)return;
-            String state=Health.state(RecorderTile.this);
+            String state=Health.heading(RecorderTile.this);
             if(!state.equals(shown)){
                 shown=state;
                 tile.setLabel("Callbook");
@@ -24,7 +24,7 @@ public class RecorderTile extends TileService {
             main.postDelayed(this,2000);
         }
     };
-    static boolean active(String s){return "Armed".equals(s)||"Recording".equals(s);}
+    static boolean active(String s){return "Armed".equals(s)||"Armed · recovery limited".equals(s)||"Recording".equals(s);}
     public void onStartListening(){
         super.onStartListening();
         shown=null;
