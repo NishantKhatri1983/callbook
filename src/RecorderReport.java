@@ -50,6 +50,10 @@ final class RecorderReport {
             long now=SystemClock.elapsedRealtime();
             j.put("requested",p.getBoolean("requested",false)).put("state",state)
              .put("ready",live&&(state.equals("Armed")||state.equals("Recording")))
+             .put("bankingPaused",AudioRecovery.paused()).put("restoring",AudioRecovery.restoring())
+             .put("saving",Watch.saving.get()>0)
+             .put("restoreToReadyMs",h.contains("restoreToReadyMs")?h.getLong("restoreToReadyMs",0):JSONObject.NULL)
+             .put("bridgeToReadyMs",h.contains("bridgeToReadyMs")?h.getLong("bridgeToReadyMs",0):JSONObject.NULL)
              .put("engine",new String[]{"unknown","running","stopped"}[engine])
              .put("mode",Health.mode(w)).put("supervisor",Health.supervisor(w))
              .put("enginePid",live?w.enginePid:0).put("supervisorPid",live?w.parentPid:0)

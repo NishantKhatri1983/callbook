@@ -1,6 +1,6 @@
 # Callbook
 
-See [private diagnostics and banking recovery](DIAGNOSTICS.md) for the v1.13 read-only API, supported event logs, limits and revocation.
+See [private diagnostics and banking recovery](DIAGNOSTICS.md) for the v1.14 read-only API, supported event logs, limits and revocation.
 
 Callbook is an experimental Android recorder and audio library for authorized Microsoft Teams and WhatsApp calls. It stores audio on the phone, keeps the local microphone and remote playback on separate channels, and offers optional transcription and meeting notes.
 
@@ -84,6 +84,12 @@ While armed, Callbook observes Wi-Fi connections, the default network and USB an
 The report contains local timestamps, fixed event descriptions, current monitoring and connectivity status, recovery mode and downtime counters. An on-demand snapshot includes the app process age, cumulative CPU time and current proportional memory (PSS), plus listener connection and idle packet counts. These exclude the separate shell engine. Compare snapshots from the same process to measure CPU time over an interval. Idle packets do not count device wakeups. The charge level represents the whole phone. Earlier versions' free-text entries stay on the phone. Reports exclude recordings, contacts, transcripts, network names, addresses, tokens and API keys. Sharing the detailed report always requires manual review. The two optional health fields are controlled separately. Choose a trusted recipient because event times can reveal usage patterns.
 
 ### Optional Dev Mode Tiles recovery
+
+**Banking Pause in 1.14.** With signed Dev Mode Tiles 2.9+ and **Share health with Dev Mode** enabled, a local check can tell Dev Mode whether a recording is active, saving, idle or unconfirmed. This only answers an on-device query. The two periodic health fields are unchanged. Wait for the file to finish saving before confirming Pause. Debugging stays on until you actually pause it. An immediate Pause can interrupt a call. Calls made while audio access is unavailable cannot be reconstructed later.
+
+With **Automatic** enabled, a confirmed Pause stops pending launcher requests and shows **Paused for banking**. After you choose **Restore debugging** in Dev Mode, **Restoring audio access** means Callbook is checking. Wait for **Armed**. The signed provider can signal verified access on trusted Wi-Fi to skip the ordinary cooldown. It cannot arm a disarmed recorder. Callbook never changes debugging settings.
+
+On an eligible Wi-Fi connection, a busy provider now gets up to three short retries after 2, 5 and 10 seconds, even with older providers. The normal backoff below applies after that budget or to other failures. Older providers cannot explicitly distinguish an intentional pause from an outage.
 
 Choose **Settings → Recovery provider → Automatic → Enable** on the signed release to use Dev Mode Tiles 1.9 or later. First verify Local ADB inside Dev Mode Tiles using Android Wireless debugging on trusted Wi-Fi. Manual is the default. Choosing **Manual** cancels provider retries and leaves the standalone launcher available.
 

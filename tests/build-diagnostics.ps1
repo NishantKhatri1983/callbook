@@ -1,3 +1,4 @@
+param([switch]$Banking)
 # Build in an isolated package. Never replace the installed recorder with a debuggable APK.
 $ErrorActionPreference='Stop'
 Set-Location -LiteralPath (Split-Path -Parent $PSScriptRoot)
@@ -14,6 +15,10 @@ foreach($file in $inputs){
 $labels=@{bank='Before banking';restore='Restore after banking';settings='Settings';arm='Arm recorder';health='Recorder health';share='Share diagnostics';
     sharehealth='Share health with Dev Mode';off='Sharing off';observe='Start 5-minute check';noresult='No independence check yet';
     check='Check now';empty='No recordings yet';back=([string][char]0x2039+'  Library')}
+if($Banking){
+    $labels+=@{simulate='Simulate pause';resume='Simulate restore';done='Retry complete';verify='Verify handshake';finish='End simulation';
+        paused='Paused for banking';restoring='Restoring audio access';armed='Armed';retry='Retry recovery';devmode='Open Dev Mode'}
+}
 $ids='<resources><item type="id" name="audit_blocked"/>'
 $hooks=''
 foreach($name in $labels.Keys){
@@ -26,6 +31,16 @@ $homeSource="$stage\src\Home.java"
 $needle='TextView v=new TextView(this);'
 $feedback='toast("Start when Armed and between calls");'
 $debug=[IO.File]::ReadAllText($homeSource).Replace($needle,$needle+$hooks)
+if($Banking){
+    $debug=$debug.Replace('void library(){','void library(){BankingFixture.controls(this);')
+    # Only substitute the provider result and notification grant in the isolated simulation.
+    $recovery="$stage\src\AudioRecovery.java"
+    [IO.File]::WriteAllText($recovery,[IO.File]::ReadAllText($recovery).Replace('private void start(){','private void start(){if(BankingFixture.enabled()){finish(BankingFixture.reply(),false);return;}'))
+    $policy="$stage\src\Recovery.java"
+    [IO.File]::WriteAllText($policy,[IO.File]::ReadAllText($policy).Replace('static boolean allowed(Context c){','static boolean allowed(Context c){if(BankingFixture.enabled())return true;'))
+}
 [IO.File]::WriteAllText($homeSource,$debug.Replace($feedback,'checkAction.setId(R.id.audit_blocked);'+$feedback))
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$stage\build.ps1" -TestBuild
-exit $LASTEXITCODE
+if($LASTEXITCODE){exit $LASTEXITCODE}
+if($Banking){Copy-Item -LiteralPath "$stage\out\qa\Callbook.apk" -Destination "$stage\out\qa\Banking.apk" -Force}
+exit 0

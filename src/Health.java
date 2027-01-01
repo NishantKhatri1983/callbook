@@ -57,8 +57,10 @@ final class Health {
     }
     static String support(Context c,Watch w){
         if(w==null||!w.running)return "Monitoring off";
+        if(AudioRecovery.paused())return "Calls may be missed. Choose Restore debugging in Dev Mode when finished.";
         if(engine(w)!=1){
             String why=Diagnostics.obstacle(w.networkStatus());
+            if(AudioRecovery.restoring())return why.isEmpty()?"Checking the audio engine. Wait for Armed before relying on recording.":why+" · waiting for access";
             if(why.isEmpty())why=AudioRecovery.enabled(c)?"Checking audio access":"Audio access offline";
             return why+" · "+(AudioRecovery.enabled(c)?"Automatic recovery on":"Manual recovery");
         }
@@ -107,7 +109,7 @@ final class Health {
     static synchronized void clearHistory(Context c){
         Observation.clear(c);
         data(c).edit().remove("engineBirth").remove("enginePid").remove("identityBoot").remove("supervisorPid").remove("timeline").remove("events").remove("reason").remove("lastLoss")
-            .remove("recoveries").remove("total").apply();
+            .remove("recoveries").remove("total").remove("restoreToReadyMs").remove("bridgeToReadyMs").apply();
     }
     static synchronized void started(Context c,boolean manual){
         SharedPreferences p=data(c);
@@ -157,6 +159,8 @@ final class Health {
     static String state(Context c){
         Watch w=Watch.self;
         if(w==null||!w.running)return Watch.prefs(c).getBoolean("requested",false)?"Offline":"Disarmed";
+        if(Watch.current==null&&AudioRecovery.paused())return RecoveryPolicy.PAUSED;
+        if(AudioRecovery.restoring()&&engine(w)!=1)return RecoveryPolicy.RESTORING;
         if(!w.allowed()||stale(w)||Watch.status.contains("offline")||Watch.status.contains("silenced"))return "Offline";
         if(!w.online||!connected())return Watch.status.startsWith("Checking")?"Checking…":"Recovering";
         if(Watch.current!=null)return "Recording";
@@ -193,7 +197,9 @@ final class Health {
         if(w!=null)for(Event value:w.networkStatus())if(value!=null)network.append("\nCurrent   ").append(value.label);
         return "Listener uptime   "+(w==null?"—":duration(SystemClock.elapsedRealtime()-w.since))+
             identity(w)+"\n"+support(c,w)+
-            "\nLast recovery   "+AudioRecovery.detail(c)+network+
+            "\nLast recovery   "+AudioRecovery.detail(c)+
+            (p.contains("restoreToReadyMs")?"\nRestore to ready   "+duration(p.getLong("restoreToReadyMs",0)):"")+
+            (p.contains("bridgeToReadyMs")?"\nVerified access to ready   "+duration(p.getLong("bridgeToReadyMs",0)):"")+network+
             "\nAudio engine   "+mode(w)+"\nSupervisor   "+supervisor(w)+
             "\nLast response   "+time(w==null?0:w.lastResponse)+
             "\nHealth job   "+(HealthJob.pending(c)?"Scheduled":"Off")+

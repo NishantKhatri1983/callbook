@@ -50,7 +50,7 @@ public class DiagnosticsCheck {
         check(Diagnostics.retryLabel(14_200).equals("15s"),"retry label seconds");
         check(Diagnostics.retryLabel(60_000).equals("1 min"),"retry label 1m");
         check(Diagnostics.retryLabel(241_000).equals("5 min"),"retry label ceil minutes");
-        check(Diagnostics.report("",true,true,true,0,0,0).startsWith("Callbook 1.13 "),"report version 1.13");
+        check(Diagnostics.report("",true,true,true,0,0,0).startsWith("Callbook 1.14 "),"report version 1.14");
         check(Diagnostics.usb("0")==Event.USB_OFF&&Diagnostics.usb("1")==Event.USB_ON&&Diagnostics.usb(null)==Event.USB_UNKNOWN,"USB observer");
         Event[] ready={Event.WIFI_UP,Event.WIFI,Event.DEBUG_ON,Event.USB_OFF};
         Event[] mobile={Event.WIFI_DOWN,Event.CELL,Event.DEBUG_ON,Event.USB_OFF};

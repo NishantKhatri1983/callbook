@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="local.teamsnote" android:versionCode="14" android:versionName="1.13">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="local.teamsnote" android:versionCode="15" android:versionName="1.14">
  <uses-sdk android:minSdkVersion="33" android:targetSdkVersion="36"/>
  <uses-permission android:name="android.permission.INTERNET"/>
  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
@@ -20,6 +20,7 @@
  <service android:name=".Watch" android:exported="false" android:foregroundServiceType="specialUse">
  <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-armed, visible on-device audio monitor and recording storage for authorized calls"/>
  </service>
+ <service android:name=".DevModeCoordination" android:exported="true" android:permission="com.nishant.devmode.permission.CHECK_LOCAL_ADB"/>
  <service android:name=".Jobs" android:exported="true" android:permission="android.permission.BIND_JOB_SERVICE"/>
  <service android:name=".HealthJob" android:exported="true" android:permission="android.permission.BIND_JOB_SERVICE"/>
  <service android:name=".RecorderTile" android:exported="true" android:label="Callbook" android:icon="@drawable/wave" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">

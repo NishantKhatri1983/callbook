@@ -27,6 +27,7 @@ public class HealthJob extends JobService {
         if(scheduled)Health.data(c).edit().putLong("job",System.currentTimeMillis()).apply();
         if(!scheduled)Health.event(c,Event.CHECK);
         Watch w=Watch.self;
+        if(w!=null&&AudioRecovery.paused()&&w.allowed())return;
         if(scheduled&&(w==null||Health.stale(w)||!w.online||!Health.connected()))
             Health.event(c,Event.WATCHDOG);
         if(w==null){
@@ -48,7 +49,7 @@ public class HealthJob extends JobService {
         }else if(!w.online||!Health.connected()){
             AudioRecovery.request(c,!scheduled);
             synchronized(Link.life){Link.life.notifyAll();}
-            if(w.warned)Recovery.alert(c,"Callbook cannot detect calls",
+            if(w.warned&&!AudioRecovery.restoring())Recovery.alert(c,"Callbook cannot detect calls",
                 AudioRecovery.detail(c)+". Tap Retry recovery or open Callbook.",AudioRecovery.enabled(c));
         }else if((w.supported&w.mask())!=w.mask()){
             Recovery.alert(c,"Check calling apps","Some selected apps are inaccessible. Check your recorder settings.");

@@ -1,4 +1,4 @@
-# Callbook 1.13 diagnostics
+# Callbook 1.14 diagnostics
 
 Use the read-only API for routine troubleshooting. No UI automation or screenshots are required. The phone keeps recording independently of the computer.
 
@@ -38,6 +38,10 @@ The listener is off until paired. It runs inside the existing monitoring service
 The client stores its identity in `%LOCALAPPDATA%\CallbookReader` under an account-only NTFS ACL. It also encrypts the key with a DPAPI-protected password when Windows permits. A permission-denied warning means the key relies on filesystem permissions alone. Processes running as the same Windows user can use this identity. Keep the folder private. To rotate credentials, revoke on the phone first, retire the old local identity securely, and repeat enrollment. The client certificate lasts two years and the phone certificate five. Re-enrollment after phone key replacement requires explicit review of the old pin.
 
 ## Banking interruptions
+
+Version 1.14 adds `bankingPaused`, `restoring`, `saving`, `restoreToReadyMs` and `bridgeToReadyMs` to status. The last two are elapsed milliseconds from receiving the Restore and verified-access notices respectively to the next engine handshake. A missing measurement is null. These values exclude any time before the corresponding notice arrives. They can be unavailable after process death, manual cancellation or a lost notice. A new Pause clears the previous measurements. The current and total gap fields still include intentional pauses.
+
+The signed 2.9+ provider can request a local recording-state check when health sharing is enabled. Only a recent, healthy idle listener with the selected apps available can confirm idle. A stopped listener, unconfirmed connection, disabled sharing or failed file save returns unknown. The phase is separate from the periodic engine and recovery-preference report. A verified-access notice is advisory. Automatic recovery still requires the existing armed preference, permissions and a usable route. A confirmed banking pause cancels pending retries. After a process restart the next recovery request can confirm the provider's hold again.
 
 **Before banking** explains the interruption risk and opens the verified Dev Mode launcher only on confirmation. Callbook never changes debugging switches. **Restore after banking** checks readiness, retries enabled recovery and offers Dev Mode when prerequisites are missing. Disarm remains authoritative. The persistent notification shows elapsed outage time and current obstacles, subject to Android notification presentation.
 

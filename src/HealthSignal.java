@@ -49,6 +49,10 @@ final class HealthSignal implements ServiceConnection {
         if(w==null||!w.running||!enabled(c)||!Watch.prefs(c).getBoolean("requested",false))return 0;
         return 10*Health.engine(w)+(AudioRecovery.enabled(c)?1:2);
     }
+    static void resend(Context c){
+        last=-1;
+        changed(c);
+    }
     static void changed(Context c){
         Context app=c.getApplicationContext();
         main.post(()->{

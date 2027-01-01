@@ -188,8 +188,9 @@ public class Home extends Activity {
         lastSupport=Health.support(this,w);
         boolean down=last.contains("unavailable")||last.contains("silenced")||(!running&&p.getBoolean("requested",false));
         boolean limited=lastSupport.startsWith("Recovery limited")||last.startsWith("Only one");
-        int accent=down?RED:limited?AMBER:MINT;
-        LinearLayout top=card();top.setBackground(bg(down?0xff361f29:limited?0xff322c22:0xff173134,23));
+        boolean paused=RecoveryPolicy.PAUSED.equals(last),restoring=RecoveryPolicy.RESTORING.equals(last);
+        int accent=down?RED:restoring?BLUE:paused||limited?AMBER:MINT;
+        LinearLayout top=card();top.setBackground(bg(down?0xff361f29:restoring?0xff222c47:paused||limited?0xff322c22:0xff173134,23));
         label(top,"CALL RECORDER",12,accent,true).setLetterSpacing(.13f);
         status=label(top,down?"Recording unavailable":last,24,rec?RED:WHITE,true);
         if(running){
@@ -202,7 +203,8 @@ public class Home extends Activity {
         if(rec){btn(controls,"Open call",MINT,()->{selected=Watch.current;if(selected!=null)go(1);});btn(controls,"Stop",RED,()->control("stop"));}
         else if(running)btn(controls,"Disarm",WHITE,()->confirm("Disarm call monitoring?","Callbook will stop watching for Teams and WhatsApp calls until you arm it again.","Disarm",()->control("off")));
         else btn(controls,"Arm recorder",MINT,this::arm);
-        if(running&&!down&&limited)btn(top,"Recorder health",WHITE,()->go(3));
+        if(paused&&!rec)btn(top,"Open Dev Mode",WHITE,this::openDevMode);
+        if(running&&!down&&(limited||paused||restoring))btn(top,"Recorder health",WHITE,()->go(3));
         if(down&&!rec){
             if(running)label(top,lastSupport,14,AMBER,true);
             btn(top,"Restore after banking",WHITE,this::afterBanking);
@@ -656,7 +658,8 @@ public class Home extends Activity {
         if(screen!=3||healthState==null||stopped)return;
         String state=Health.heading(this);
         healthState.setText(state);
-        healthState.setTextColor(state.contains("limited")||state.equals("Limited")?AMBER:
+        healthState.setTextColor(RecoveryPolicy.RESTORING.equals(state)?BLUE:
+            state.contains("limited")||state.equals("Limited")||RecoveryPolicy.PAUSED.equals(state)?AMBER:
             RecorderTile.active(state)?MINT:state.equals("Disarmed")?DIM:RED);
         observation.setText(Observation.summary(this));
         checkAction.setText(Observation.active(this)?"End check":"Start 5-minute check");
@@ -715,6 +718,7 @@ public class Home extends Activity {
     void afterBanking(){
         if(!p.getBoolean("requested",false)){toast("Monitoring is off. Arm the recorder from Library when ready.");return;}
         if(Watch.current!=null){toast("Wait until the call ends.");return;}
+        if(AudioRecovery.paused()){openDevMode();return;}
         HealthJob.check(this,false);
         Watch w=Watch.self;
         String reason=w==null?"":Diagnostics.obstacle(w.networkStatus());
@@ -723,7 +727,7 @@ public class Home extends Activity {
         confirm("Restore audio access",reason+". After closing the banking app, connect to trusted Wi-Fi and restore Developer options and Wireless debugging. Automatic recovery can then retry. Check for Armed before relying on recording.","Open Dev Mode",this::openDevMode);
     }
     void banking(){
-        if(Watch.current!=null){toast("Wait until the call ends.");return;}
+        if(Watch.current!=null||Watch.saving.get()>0){toast("Wait until the recording is saved.");return;}
         confirm("Before opening Dev Mode","Turning off Wireless debugging or Developer options can stop recording immediately. Calls may be missed until you restore debugging on trusted Wi-Fi. Callbook will keep your monitoring preference. After banking, use Restore after banking to check access. Callbook never changes these switches.","Open Dev Mode",this::openDevMode);
     }
     void healthPage(){
@@ -753,11 +757,11 @@ public class Home extends Activity {
         LinearLayout sharing=card();
         boolean share=HealthSignal.enabled(this);
         signalState=label(sharing,share?HealthSignal.status:"Sharing off",15,share?MINT:DIM,true);
-        hint(sharing,"Optional with Dev Mode 2.7+. Reports engine status and the automatic recovery preference. Recording works without sharing.");
+        hint(sharing,"Optional engine and recovery reports. Dev Mode 2.9+ can also check locally whether a recording is active or saving before Pause.");
         btn(sharing,share?"Stop sharing health":"Share health with Dev Mode",share?WHITE:MINT,()->{
             if(HealthSignal.enabled(this)){HealthSignal.configure(this,false);render();return;}
             if(HealthSignal.receiver(this)==null){toast("Signed Dev Mode 2.7 or later required");return;}
-            confirm("Share recorder health?","While monitoring, send engine status and your recovery preference to Dev Mode on changes and about once a minute. Dev Mode can relay these to your computer if its reporting is enabled. No audio, calls, addresses or transcripts. Disarm or stop sharing to withdraw the status. It expires after 90 seconds.","Enable sharing",()->{
+            confirm("Share recorder health?","While monitoring, send engine status and your recovery preference to Dev Mode on changes and about once a minute. Dev Mode can relay these to your computer if its reporting is enabled. Status expires after 90 seconds. Dev Mode 2.9+ can separately check on this phone whether a recording is active or saving before Pause. No audio, caller details or transcripts. Disarm or stop sharing to withdraw.","Enable sharing",()->{
                 HealthSignal.configure(this,true);render();
             });
         });

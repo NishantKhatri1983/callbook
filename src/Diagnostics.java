@@ -27,7 +27,10 @@ final class Diagnostics {
         TIMEOUT("Recovery timed out"), DISCONNECTED("Provider disconnected"),
         CANCELLED("Recovery request cancelled"), VERIFIED("Audio verified after recovery request"),
         DISABLED("Wireless debugging is off"), PAIR("Pair Local ADB in Dev Mode Tiles"),
-        PORT("Check Wi-Fi and Wireless debugging"), BUSY("Remote ADB test in progress"),
+        PORT("Check Wi-Fi and Wireless debugging"), BUSY("Dev Mode busy · another operation in progress"),
+        PAUSED("Paused for banking"), RESUME("Dev Mode released the banking pause"),
+        RETRY_RESTORE("Checking access after Restore"),
+        BRIDGE_READY("Dev Mode confirmed local access"), RETRY_BUSY("Retrying after Dev Mode was busy"),
         LOCAL_TIMEOUT("Local ADB timed out"), REJECTED("Callbook identity rejected"),
         FAILED("Verify Local ADB pairing in Dev Mode Tiles"),
         WIFI_UP("Wi-Fi connected"), WIFI_DOWN("Wi-Fi disconnected"), WIFI_UNKNOWN("Wi-Fi status unavailable"),
@@ -134,7 +137,7 @@ final class Diagnostics {
     static String report(String encoded,boolean armed,boolean online,boolean automatic,int recoveries,long total,long ongoing,Event... network){
         StringBuilder status=new StringBuilder();
         for(Event value:network)if(value!=null)status.append("\n").append(value.label);
-        return "Callbook 1.13 · Recorder diagnostics\n"+
+        return "Callbook 1.14 · Recorder diagnostics\n"+
             "Monitoring: "+(!armed?"Disarmed":online?"Connected":"Unavailable")+
             "\nRecovery: "+(automatic?"Automatic":"Manual")+
             "\nRecoveries: "+recoveries+

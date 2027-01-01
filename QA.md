@@ -109,3 +109,18 @@ Use the isolated diagnostics package and health plan above. The portable suite c
 With consent on a signed installation, enable health sharing and compare the engine and preference fields with the Dev Mode receiver. Check renewal, stale expiry and withdrawal separately. A status-only report should carry no debugging port. Do not start remote ADB for this check.
 
 Start an independence check while idle and Armed. Compare the most recent verified engine response with the Wi-Fi and debugging transitions. A missed status report is inconclusive. Verify actual recording separately with consenting participants. Keep the phone on an authorized connection during updates.
+
+## 1.14 pause and recovery
+
+Run the policy checks without Android dependencies.
+
+```powershell
+New-Item -ItemType Directory -Force out\checks | Out-Null
+javac --release 11 -encoding UTF-8 -d out\checks src\Diagnostics.java src\RecoveryPolicy.java tests\DiagnosticsCheck.java tests\RecoveryPolicyCheck.java
+java -cp out\checks local.teamsnote.DiagnosticsCheck
+java -cp out\checks local.teamsnote.RecoveryPolicyCheck
+```
+
+Build with `powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\build-diagnostics.ps1 -Banking`. Run the isolated `out/diagnostics-qa/out/qa/Banking.apk` on TinyDroid API 33, offline with capture and sound off, using `tests/banking-plan.json`. Then build without the switch and run `tests/health-plan.json` on `out/diagnostics-qa/out/qa/Callbook.apk`. The banking fixture drives the real UI, eligibility checks, timers and message dispatch with a synthetic listener, notification grant and provider results. It checks the signed-service input shape and rejects an untrusted UID. It cannot establish actual cross-package trust, switch changes or audio capture.
+
+For paired device verification between calls, use a signed Dev Mode Tiles 2.9+ installation. Confirm opt-in status, test a fresh preflight, and get explicit permission before pausing. Check that retry requests stop during Pause, repeated readiness messages do not launch twice, and an offline Restore never claims Armed. Compare the two timing fields with the actual handshake. Check Disarm and repeat Pause during an in-flight request in isolation.

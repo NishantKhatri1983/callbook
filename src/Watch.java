@@ -14,6 +14,9 @@ public class Watch extends Service {
         if(prefs(c).getLong("qaUntil",0)>System.currentTimeMillis())Log.i("CallbookQA",signal);
     }
     static volatile File current;
+    // The last audio packet and the asynchronous file commit are separate events.
+    static final java.util.concurrent.atomic.AtomicInteger saving=new java.util.concurrent.atomic.AtomicInteger();
+    volatile boolean starting,observedIdle,saveFailed;
     static volatile long beat,start;
     static volatile String status="Monitoring off",route="";
     static volatile boolean mute,skip;
@@ -58,7 +61,7 @@ public class Watch extends Service {
     static SharedPreferences prefs(Context c){return c.getSharedPreferences("callbook",0);}
     static String health(){
         Watch w=self;
-        if(w!=null&&w.running&&(!w.online||!Health.connected()||Health.stale(w)))return "Recording unavailable";
+        if(w!=null&&w.running&&(current==null&&AudioRecovery.paused()||!w.online||!Health.connected()||Health.stale(w)))return AudioRecovery.offline();
         return status;
     }
     static void channels(Context c){
@@ -98,13 +101,16 @@ public class Watch extends Service {
             if(prefs(this).getBoolean("mic",true))n.addAction(new Notification.Action.Builder(null,mute?"Enable mic":"Mute here",action("mute")).build());
             n.addAction(new Notification.Action.Builder(null,"Stop recording",action("stop")).build());
         }else{
-            if("Recording unavailable".equals(title)){
+            if(RecoveryPolicy.PAUSED.equals(title)||RecoveryPolicy.RESTORING.equals(title)){
+                n.setColor(RecoveryPolicy.PAUSED.equals(title)?Home.AMBER:Home.BLUE);
+                n.setStyle(new Notification.BigTextStyle().bigText(support));
+            }else if("Recording unavailable".equals(title)){
                 long gap=Health.ongoing(this);
                 if(gap>0)n.setWhen(System.currentTimeMillis()-gap).setUsesChronometer(true).setShowWhen(true);
                 n.setStyle(new Notification.BigTextStyle().bigText(support+". Calls may be missed. Open Callbook to review recovery."));
                 n.setColor(0xffe76065);
             }
-            n.addAction(new Notification.Action.Builder(null,"Check now",action("check")).build());
+            if(!AudioRecovery.paused())n.addAction(new Notification.Action.Builder(null,"Check now",action("check")).build());
         }
         return n.build();
     }
@@ -207,7 +213,7 @@ public class Watch extends Service {
             Health.lost(this,System.currentTimeMillis(),loss);
             update("Reconnecting audio");
             HealthSignal.changed(this);
-        }else if(!warned&&now-offlineSince>=15000){
+        }else if(!warned&&!AudioRecovery.paused()&&!AudioRecovery.restoring()&&now-offlineSince>=15000){
             warned=true;
             update("Audio access offline");
             if(!Health.connected())HealthSignal.changed(this);
@@ -228,11 +234,15 @@ public class Watch extends Service {
                 if(offlineSince<0)Log.w("Callbook","Audio link interrupted: "+ex.getClass().getSimpleName());
                 disconnected();
                 // Give the existing supervisor first chance to replace the child.
-                if(SystemClock.uptimeMillis()-offlineSince>=2500&&AudioRecovery.enabled(this)&&!Health.connected())
+                if(!AudioRecovery.paused()&&SystemClock.uptimeMillis()-offlineSince>=2500&&AudioRecovery.enabled(this)&&!Health.connected())
                     AudioRecovery.request(this,false);
                 synchronized(Link.life){
                     beat=SystemClock.uptimeMillis();
-                    try{if(running&&before==Link.recorder)Link.life.wait(warned?(Health.connected()?5000:60000):1500);}
+                    // No periodic reconnect attempts during a confirmed hold. Restore,
+                    // disarm and a new engine attachment all signal the same monitor.
+                    long wait=warned?(Health.connected()?5000:60000):1500;
+                    if(AudioRecovery.paused()&&before==null)wait=0;
+                    try{if(running&&before==Link.recorder)Link.life.wait(wait);}
                     catch(InterruptedException ignored){}
                 }
             }
@@ -329,6 +339,7 @@ public class Watch extends Service {
                     Recovery.clear(this);
                     update(ready());
                 }else if(op==Engine.IDLE||op==Engine.SKIPPING){
+                    observedIdle=op==Engine.IDLE;
                     int previous=features;
                     features=packet&~15;
                     if((previous&Engine.SUPERVISED)!=0&&(features&Engine.SUPERVISED)==0){
@@ -344,6 +355,8 @@ public class Watch extends Service {
                     boolean guarded=controls.idle(this,op==Engine.SKIPPING,SystemClock.elapsedRealtime());
                     out.writeByte(mask()|(guarded?Engine.GUARD_PENDING:0));
                 }else if(op==Engine.START){
+                    starting=true;
+                    observedIdle=false;
                     stream.active=true;
                     int id=in.readUnsignedByte();
                     if(id>1||(mask()&(1<<id))==0||!allowed()){
@@ -352,12 +365,13 @@ public class Watch extends Service {
                     }
                     checked=beat;
                     int answer=controls.start(this,id,SystemClock.elapsedRealtime());
-                    if(answer==0){out.writeByte(0);stream.active=false;continue;}
+                    if(answer==0){out.writeByte(0);stream.active=false;starting=false;continue;}
                     lock=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"Callbook:active");
                     lock.acquire(8*3600000L);
                     source=id;route=Engine.LABEL[id];skip=false;mute=answer==2;
                     session=new Store.Session(this,id,prefs(this).getBoolean("live",false));
                     start=session.start;current=session.dir;blocks=0;gap=false;
+                    starting=false;
                     update("Recording "+route);
                     out.writeByte(mute?2:1);
                 }else if(op==Engine.BLOCK){
@@ -383,6 +397,8 @@ public class Watch extends Service {
                 }else throw new IOException("Unexpected recorder state");
             }
         }finally{
+            observedIdle=false;
+            starting=false;
             socket=null;
             if(session!=null)closeSession(session,interrupted);
             if(lock!=null&&lock.isHeld())lock.release();
@@ -390,11 +406,14 @@ public class Watch extends Service {
     }
     void closeSession(Store.Session session,boolean interrupted){
         File saved=session.dir;
+        saving.incrementAndGet();
         current=null;start=0;
         if(interrupted)try{Store.put(saved,"warning","Recording interrupted");}catch(Exception ignored){}
         if(lock!=null&&lock.isHeld())lock.release();
         session.end(()->{
             boolean ok=new File(saved,"call.m4a").exists();
+            saveFailed=!ok;
+            saving.decrementAndGet();
             qa(this,"Saved="+ok+" source="+Store.read(saved,"source")+" durationMs="+Store.read(saved,"duration")+
                 " bytes="+new File(saved,"call.m4a").length()+" peaks="+Store.read(saved,"signal")+" interrupted="+interrupted);
             notice(this,saved,ok?"Recorded • "+Store.read(saved,"source"):"Recording incomplete",
